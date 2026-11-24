@@ -66,6 +66,11 @@ class DeviceVM(QObject):
     def info(self) -> DeviceInfo:
         return self._info
 
+    def _get_did(self) -> str:
+        return self._info.did
+
+    did = Property(str, _get_did, constant=True)
+
     @property
     def did(self) -> str:
         return self._info.did

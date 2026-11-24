@@ -54,8 +54,34 @@ app/qml_app.py                --rename-did <did> 调试参数
 - 设置对话框（settings_store 的十几个设置项）
 ## 进度更新
 
+- 设置对话框已完成（第一版）：主题模式三选一、隐藏离线/无功能、最小化到托盘、
+  启动静默、检查更新。全部 Property 直读 + Slot 写回 + settingsChanged 广播；
+  「跟随系统」选中态用主题色高亮。界面缩放/托盘列数/主题色选择等多重启项后续补。
 - 场景执行已完成：AppVM.load_scenes / run_scene（执行中忙碌态 + 完成失败 Toast），
   SceneButtons 用真实云端场景（本账号验证：单场景「灯全关」正常显示）。
   设备列表落地后自动预取，与主前端一致。
-- 定时任务对话框与设置对话框待做（schedule_store / scheduler / settings_store
-  的 Python 侧全部就绪，纯 QML 接线工作）。
+- 定时任务对话框已完成：列表（启停开关 + 删除 + 设备已移除标注）+
+  新增行（设备下拉 / HH:MM 输入校验 / 开关切换）。Scheduler 每 10s tick，
+  执行语义镜像 main_window（防同日重复、错过不补执行、设备移除跳过）。
+
+状态：**通过**。
+
+## 定时对话框的关键坑
+
+### Slot 调用作 model 只求值一次
+
+`Repeater { model: App.list_schedules() }` 在绑定时求值一次后**永远不更新**——
+插入规则后列表仍然空白。必须改成 `Property("QVariantList", getter, notify=Signal)`，
+CRUD 后 emit 信号。这与 DeviceVM 的设计一致：**凡是会变的列表一律 Property + Signal，
+Slot 只用于动作和一次性查询。**
+
+### DeviceVM 缺 did Property
+
+QML 侧 `App.devices[0].did` 返回 undefined——`did` 原来只是 Python `@property`，
+不是 Qt Property。暴露 `did = Property(str, ..., constant=True)` 后正常。
+**凡是 QML 要读的属性都必须是 Qt Property，Python property 不映射。**
+
+### 调试钩子必须走产品路径
+
+直接调 `schedule_store.add()` 绕过了 VM 的信号发射，QML 不刷新；
+改成调 `vm.add_schedule(...)`（与 UI 点击完全同一条路径）后正常。

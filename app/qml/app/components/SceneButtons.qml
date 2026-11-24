@@ -75,4 +75,37 @@ Column {
             font.pixelSize: 13
         }
     }
+
+    // 定时开关入口
+    GlassCard {
+        width: 132
+        height: 44
+        radiusPx: 22
+        hoverable: true
+
+        Row {
+            anchors.centerIn: parent
+            spacing: 10
+            Text {
+                text: "⏱"
+                color: Theme.glassText
+                font.pixelSize: 14
+                anchors.verticalCenter: parent.verticalCenter
+            }
+            Text {
+                text: "定时任务"
+                color: Theme.glassText
+                font.pixelSize: 14
+                anchors.verticalCenter: parent.verticalCenter
+            }
+        }
+
+        TapHandler {
+            onTapped: {
+                // main.qml 的 showSchedules 由 Window 上下文解析
+                const win = col.Window.window
+                if (win && win.showSchedules) win.showSchedules()
+            }
+        }
+    }
 }

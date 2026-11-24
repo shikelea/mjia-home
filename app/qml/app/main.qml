@@ -144,6 +144,25 @@ ApplicationWindow {
         id: renameDialog
     }
 
+    // ---- 定时任务对话框 ----
+    ScheduleDialog {
+        id: scheduleDialog
+    }
+
+    // ---- 设置对话框 ----
+    SettingsDialog {
+        id: settingsDialog
+    }
+
+    // 打开定时的统一入口（场景按钮列最下方 + 调试参数共用）
+    function showSchedules(): void {
+        scheduleDialog.begin()
+    }
+
+    function showSettings(): void {
+        settingsDialog.begin()
+    }
+
     // 热重载时根对象重建的瞬间 App 可能尚未就绪，忽略未知信号避免刷警告
     Connections {
         target: App

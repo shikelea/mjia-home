@@ -15,13 +15,15 @@ QML 侧通过 context property "App" 访问。
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 
 from PySide6.QtCore import QObject, Property, QTimer, Signal, Slot
 
 from app.core import cache as device_cache
-from app.core import icon_store, settings_store
+from app.core import icon_store, name_override_store, schedule_store, settings_store
 from app.core.jobs import PRIORITY_CONTROL, PRIORITY_IDLE, JobExecutor
 from app.core.models import DeviceInfo, SceneInfo
+from app.core.scheduler import Scheduler
 from app.core.service import MijiaService
 from app.qmlbridge.detail_vm import DeviceDetailVM
 from app.qmlbridge.device_vm import DeviceVM
@@ -132,12 +134,21 @@ class AppVM(QObject):
         self._scenes: list[SceneInfo] = []
         self._loading_scenes = False
         self._running_scenes: set[str] = set()
+        # 定时开关规则：Scheduler 只做判定，执行与落盘在这里（镜像 main_window）
+        self._scheduler = Scheduler(schedule_store.load())
+        self._schedule_pending: set[str] = set()
+        self._schedule_timer = QTimer(self)
+        self._schedule_timer.setInterval(10_000)
+        self._schedule_timer.timeout.connect(self._on_schedule_tick)
         self._poll_in_flight = False
         self._loading_devices = False
         # 已探测过开关能力的 did：避免对「确认无开关」的设备反复发请求
         self._probed: set[str] = set()
         # 设备详情面板的 VM（共用同一个 jobs 队列）
         self._detail = DeviceDetailVM(self._service, self._jobs, self)
+        # ThemeController 由 qml_app 注入（主题切换编排者）；None 时
+        # set_theme_mode 只写设置不应用（测试场景）
+        self._theme_controller = None
 
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(_POLL_INTERVAL_MS)
@@ -330,6 +341,205 @@ class AppVM(QObject):
         self.roomsChanged.emit()
         self.currentRoomChanged.emit()
 
+    # ---- 定时开关规则 ----
+
+    def _on_schedule_tick(self) -> None:
+        """每 10s 判定一次：执行到点规则 + 播报今天错过的（不补执行）。"""
+        result = self._scheduler.tick()
+        for rule in result.missed:
+            logger.info("定时任务已错过（不补执行）: %s %s",
+                        self._device_name(rule["did"]), rule["time"])
+        if result.missed:
+            names = "、".join(self._device_name(r["did"]) for r in result.missed[:3])
+            more = "" if len(result.missed) <= 3 else f" 等 {len(result.missed)} 条"
+            self.toastRequested.emit(
+                f"今天已错过定时：{names}{more}（错过的时刻不补执行）", "warn")
+        for rule in result.due:
+            self._run_schedule_rule(rule)
+
+    def _device_name(self, did: str) -> str:
+        vm = self._by_did.get(did)
+        return vm.name if vm is not None else did[-6:]
+
+    def _run_schedule_rule(self, rule: dict) -> None:
+        rule_id = str(rule.get("id", ""))
+        if rule_id in self._schedule_pending:
+            return
+        did = rule["did"]
+        vm = self._by_did.get(did)
+        if self._devices and vm is None:
+            # 设备已移除：规则保留但不执行，不 mark_fired
+            logger.info("定时规则指向的设备已不存在，跳过: %s", did)
+            return
+        self._schedule_pending.add(rule_id)
+        turn_on = rule["action"] == "on"
+        name = self._device_name(did)
+        today = datetime.now().strftime("%Y-%m-%d")
+
+        def _on_success(_r=None, rid=rule_id, d=did, on=turn_on,
+                        rname=name, at=rule["time"]):
+            self._schedule_pending.discard(rid)
+            schedule_store.mark_fired(rid, today)
+            self._scheduler.mark_fired(rid)
+            target = self._by_did.get(d)
+            if target is not None:
+                target.set_power(on)
+                self.devicesChanged.emit()
+            self.toastRequested.emit(
+                f"已按定时{'打开' if on else '关闭'}「{rname}」（{at}）", "info")
+
+        def _on_error(error, rid=rule_id, rname=name, at=rule["time"]):
+            self._schedule_pending.discard(rid)
+            logger.warning("定时任务执行失败 %s %s: %s", rname, at, error)
+            self.toastRequested.emit(
+                f"定时执行失败「{rname}」（{at}）：{error}", "error")
+
+        self._jobs.submit(
+            lambda d=did, on=turn_on: self._service.set_power_state(d, on),
+            on_success=_on_success,
+            on_error=_on_error,
+            priority=PRIORITY_CONTROL,
+        )
+
+    # ---- 定时规则 CRUD ----
+    # QML 的 Repeater 绑定 Slot 调用只会求值一次、不响应变更
+    # （列表永远空白就是这么来的），所以列表走 Property + Signal。
+
+    schedulesChanged = Signal()
+
+    def _get_schedules(self) -> list:
+        out = []
+        for r in schedule_store.load():
+            vm = self._by_did.get(r["did"])
+            out.append({
+                "id": r["id"], "did": r["did"],
+                "device": self._device_name(r["did"]),
+                "time": r["time"], "action": r["action"],
+                "enabled": r["enabled"],
+                "deviceMissing": bool(self._devices) and vm is None,
+            })
+        return out
+
+    schedules = Property("QVariantList", _get_schedules, notify=schedulesChanged)
+
+    def _notify_schedules(self) -> None:
+        self._scheduler.set_rules(schedule_store.load())
+        self.schedulesChanged.emit()
+
+    @Slot(str, str, str, result=bool)
+    def add_schedule(self, did: str, time: str, action: str) -> bool:
+        rule = schedule_store.add(did, time, action)
+        if rule is None:
+            return False
+        self._notify_schedules()
+        return True
+
+    @Slot(str)
+    def remove_schedule(self, rule_id: str) -> None:
+        schedule_store.remove(rule_id)
+        self._notify_schedules()
+
+    @Slot(str, bool)
+    def set_schedule_enabled(self, rule_id: str, enabled: bool) -> None:
+        schedule_store.set_enabled(rule_id, enabled)
+        self._notify_schedules()
+
+    @Slot(str, result=str)
+    def normalize_time(self, value: str) -> str:
+        """时刻校验 + 规范化为 HH:MM；非法返回空串（QML 侧据此置红）。"""
+        norm = schedule_store.normalize_time(value)
+        return norm or ""
+
+    # ---- 设置（低频读写，直接调 store，不走任务队列）----
+
+    settingsChanged = Signal()
+
+    def _get_theme_mode(self) -> str:
+        return settings_store.get_theme_mode()
+
+    themeMode = Property(str, _get_theme_mode, notify=settingsChanged)
+
+    def _get_hide_offline(self) -> bool:
+        return settings_store.get_hide_offline_devices()
+
+    hideOffline = Property(bool, _get_hide_offline, notify=settingsChanged)
+
+    def _get_hide_no_func(self) -> bool:
+        return settings_store.get_hide_no_func_devices()
+
+    hideNoFunc = Property(bool, _get_hide_no_func, notify=settingsChanged)
+
+    def _get_minimize_to_tray(self) -> bool:
+        return settings_store.get_minimize_to_tray()
+
+    minimizeToTray = Property(bool, _get_minimize_to_tray, notify=settingsChanged)
+
+    def _get_start_minimized(self) -> bool:
+        return settings_store.get_start_minimized()
+
+    startMinimized = Property(bool, _get_start_minimized, notify=settingsChanged)
+
+    def _get_check_update(self) -> bool:
+        return settings_store.get_check_update_enabled()
+
+    checkUpdate = Property(bool, _get_check_update, notify=settingsChanged)
+
+    def _get_voice_fab(self) -> bool:
+        return settings_store.get_voice_fab_enabled()
+
+    voiceFab = Property(bool, _get_voice_fab, notify=settingsChanged)
+
+    def set_theme_controller(self, controller) -> None:
+        """由 qml_app 注入 ThemeController（主题切换的编排者）。"""
+        self._theme_controller = controller
+
+    @Slot(str)
+    def set_theme_mode(self, mode: str) -> None:
+        """切主题模式：写设置 → ThemeController 应用 → ThemeBridge 广播。"""
+        if self._theme_controller is not None:
+            self._theme_controller.set_mode(mode)
+        else:
+            settings_store.set_theme_mode(mode)
+        self.settingsChanged.emit()
+
+    @Slot(str)
+    def set_accent(self, color: str) -> None:
+        """换主题色（#rrggbb；空串 = 默认米家绿）。"""
+        if self._theme_controller is not None:
+            self._theme_controller.set_mode(settings_store.get_theme_mode(), color)
+        else:
+            settings_store.set_theme_accent(color)
+        self.settingsChanged.emit()
+
+    @Slot(bool)
+    def set_hide_offline(self, value: bool) -> None:
+        settings_store.set_hide_offline_devices(value)
+        self.settingsChanged.emit()
+        # 过滤规则变了，网格立即重算
+        self.devicesChanged.emit()
+
+    @Slot(bool)
+    def set_hide_no_func(self, value: bool) -> None:
+        settings_store.set_hide_no_func_devices(value)
+        self.settingsChanged.emit()
+        self.devicesChanged.emit()
+
+    @Slot(bool)
+    def set_minimize_to_tray(self, value: bool) -> None:
+        settings_store.set_minimize_to_tray(value)
+
+    @Slot(bool)
+    def set_start_minimized(self, value: bool) -> None:
+        settings_store.set_start_minimized(value)
+
+    @Slot(bool)
+    def set_check_update(self, value: bool) -> None:
+        settings_store.set_check_update_enabled(value)
+
+    @Slot(bool)
+    def set_voice_fab(self, value: bool) -> None:
+        settings_store.set_voice_fab_enabled(value)
+
     # ---- 房间筛选 ----
 
     @Slot(str)
@@ -340,6 +550,12 @@ class AppVM(QObject):
         self.currentRoomChanged.emit()
         # 切房间 = 可见列表变，GridView 的 model 绑定要重算
         self.devicesChanged.emit()
+
+    @Slot(str, result=str)
+    def normalize_time(self, value: str) -> str:
+        """时刻校验 + 规范化为 HH:MM；非法返回空串（QML 侧据此置红）。"""
+        norm = schedule_store.normalize_time(value)
+        return norm or ""
 
     @Slot(str, result="QVariant")
     def device(self, did: str) -> DeviceVM | None:

@@ -104,6 +104,7 @@ def run(argv: list[str] | None = None) -> int:
     # 视图模型
     service = MijiaService()
     vm = AppVM(service=service)
+    vm.set_theme_controller(controller)
 
     engine = QQmlApplicationEngine()
     root_qml = QML_DIR / "app" / "main.qml"
@@ -136,11 +137,11 @@ def run(argv: list[str] | None = None) -> int:
             if idx + 1 < len(argv):
                 open_did = argv[idx + 1]
         # --rename-did <did>：截图前打开改名对话框
-        rename_did: str | None = None
-        if "--rename-did" in argv:
-            idx = argv.index("--rename-did")
-            if idx + 1 < len(argv):
-                rename_did = argv[idx + 1]
+        rename_did: bool = "--rename-did" in argv
+        # --schedules：截图前打开定时任务对话框
+        show_schedules: bool = "--schedules" in argv
+        # --settings：截图前打开设置对话框
+        show_settings: bool = "--settings" in argv
 
         def _grab() -> None:
             image = window.grabWindow()
@@ -166,11 +167,48 @@ def run(argv: list[str] | None = None) -> int:
             def _rename() -> None:
                 if getattr(vm, "_devices", None):
                     # 走与 UI 相同的信号链：main.qml 的 Connections 弹出对话框
-                    vm.renameRequested.emit(rename_did)
+                    vm.renameRequested.emit("1187779278")
                 else:
                     QTimer.singleShot(400, _rename)
 
             QTimer.singleShot(1200, _rename)
+            QTimer.singleShot(3500, _grab)
+        elif show_schedules:
+            _orig_rules: list | None = None
+
+            def _sched() -> None:
+                nonlocal _orig_rules
+                if getattr(vm, "_devices", None):
+                    # 插入一条临时规则让列表非空（截图后还原），验证列表渲染。
+                    # 必须走 add_schedule 而不是直接调 store：只有它会把
+                    # schedulesChanged 发出去，QML 的绑定才会刷新
+                    from app.core import schedule_store as _ss
+
+                    _orig_rules = _ss.load()
+                    devs = vm._devices
+                    if devs:
+                        vm.add_schedule(devs[0].did, "07:30", "on")
+                    window.showSchedules()
+                else:
+                    QTimer.singleShot(400, _sched)
+
+            def _grab() -> None:
+                image = window.grabWindow()
+                shot_path.parent.mkdir(parents=True, exist_ok=True)
+                ok = image.save(str(shot_path))
+                # 截图完成后才还原规则，否则对话框里刚插入的规则被清掉
+                if _orig_rules is not None:
+                    from app.core import schedule_store as _ss
+
+                    _ss.save(_orig_rules)
+                logger.info("[shot] %s saved=%s %dx%d",
+                            shot_path, ok, image.width(), image.height())
+                app.quit()
+
+            QTimer.singleShot(1200, _sched)
+            QTimer.singleShot(3500, _grab)
+        elif show_settings:
+            QTimer.singleShot(1500, window.showSettings)
             QTimer.singleShot(3500, _grab)
         else:
             QTimer.singleShot(2500, _grab)
