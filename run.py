@@ -122,10 +122,32 @@ def _install_qt_translator(app) -> None:
             return
 
 
+def _requested_frontend() -> str:
+    """解析 --frontend 选择器：qtwidgets（默认）| qml。
+
+    也可用环境变量 MIHOME_FRONTEND 指定，便于 start.bat / 快捷方式切换。
+    QML 前端仍在开发中，默认保持 QtWidgets 不变。
+    """
+    if "--frontend" in sys.argv:
+        idx = sys.argv.index("--frontend")
+        if idx + 1 < len(sys.argv):
+            return sys.argv[idx + 1].strip().lower()
+    return os.environ.get("MIHOME_FRONTEND", "").strip().lower() or "qtwidgets"
+
+
 def main() -> int:
     # 日志先落地：控制台在运行期是隐藏的，异常与失败只能靠文件留存
     from app import is_packaged, setup_logging
     setup_logging()
+
+    # QML 前端走独立入口：它用 QGuiApplication 而非 QApplication，
+    # 且不需要 QtWidgets 的无障碍桥、QSS、tooltip 控制器。
+    # 必须在 QApplication 创建之前分流——QApplication 一旦存在，
+    # QQmlApplicationEngine 里实例化 QtQuick.Controls 时会混入 widget 栈。
+    if _requested_frontend() == "qml":
+        from app.qml_app import run as run_qml
+        return run_qml()
+
     # 源码模式额外把控制台输出与崩溃堆栈同步写进 app.log：崩溃时
     # 控制台窗口会一起消失，事后只剩这个文件能提供线索
     if not is_packaged():

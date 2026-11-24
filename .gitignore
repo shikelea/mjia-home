@@ -76,3 +76,8 @@ htmlcov/
 
 # ---- 本地 AI 工作区（会话记忆 / 临时探针，仅本机使用，绝不提交）----
 .workbuddy/
+
+# ---- 开发期产物（截图 / wheel 缓存 / 权限修复备份）----
+.shots/
+.wheels/
+acl-recovery/
