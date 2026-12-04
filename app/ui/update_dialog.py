@@ -62,7 +62,7 @@ class UpdateDialog(OverlayDialog):
         # 品牌名放在标题左侧：只写「发现新版本」看不出是哪个软件在更新
         title_row = QHBoxLayout()
         title_row.setSpacing(8)
-        self._brand = QLabel("米家 - Windows")
+        self._brand = QLabel("mjia-home")
         self._brand.setFont(QFont("Microsoft YaHei UI", 13, QFont.Weight.DemiBold))
         title_row.addWidget(self._brand)
         self._title = QLabel("发现新版本")

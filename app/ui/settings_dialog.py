@@ -376,7 +376,7 @@ class SettingsDialog(OverlayDialog):
             self._autostart_toggle.setChecked(settings_store.get_autostart())
         else:
             self._autostart_desc.setText(
-                "仅构建版（build.ps1 产物 dist/MiHome-Windows.exe）支持；当前为源码运行模式，"
+                "仅构建版（mjia-home.exe）支持；当前为源码运行模式，"
                 "保存设置时将清除残留的自启动注册项")
         _sync_switch(self._autostart_toggle)
         self._autostart_toggle.setEnabled(self._autostart_supported)
@@ -431,10 +431,10 @@ class SettingsDialog(OverlayDialog):
 
         # ── 桌面挂件：总开关（开启 = 常驻桌面 + 随应用启动显示） ──
         self._board_item, self._board_label, self._board_desc, board_row = self._make_item(
-            "桌面挂件",
+            "桌面组件",
             "开启后桌面常驻一块设备控制面板，并随应用启动自动显示；"
-            "关闭后挂件及其管理入口一并隐藏。"
-            "挂件的内容、列数与透明度在「管理桌面挂件」中调整")
+            "关闭后它和管理入口一并隐藏。"
+            "内容、列数与透明度在「管理桌面组件」中调整")
         self._board_toggle = themed_switch()
         self._board_toggle.setChecked(board_store.get_enabled())
         _sync_switch(self._board_toggle)
@@ -767,6 +767,15 @@ class SettingsDialog(OverlayDialog):
         combo.blockSignals(False)
 
     def _save_and_accept(self) -> None:
+        try:
+            self._save_preferences()
+        except OSError as exc:
+            from app.ui.toast import Toast
+            Toast.info(self, f"设置保存失败：{exc}", 5000)
+            return
+        self.accept()
+
+    def _save_preferences(self) -> None:
         settings_store.set_minimize_to_tray(self._tray_toggle.isChecked())
         # 子开关仅在父开关开启时有效，关闭时强制写入 False
         if self._tray_toggle.isChecked():
@@ -798,11 +807,7 @@ class SettingsDialog(OverlayDialog):
         settings_store.set_ui_scale(self._pending_ui_scale)
         # 开机自启动写注册表：失败不阻断其余设置保存。
         # 开发模式开关已置灰为关，此处顺带清掉历史残留的无效注册项
-        try:
-            settings_store.set_autostart(self._autostart_toggle.isChecked())
-        except OSError:
-            pass
-        self.accept()
+        settings_store.set_autostart(self._autostart_toggle.isChecked())
 
     def done(self, result) -> None:  # noqa: N802
         # 取消时还原为打开前的主题与主题色（选择时已即时预览）

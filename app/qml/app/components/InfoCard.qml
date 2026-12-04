@@ -1,42 +1,50 @@
 import QtQuick
+import "../../scene"
 
-// 左上角家庭信息卡：家庭名、开启数、设备总数。
-// 阶段 3 接真实环境数据（温度 / 湿度 / 空气质量）。
-GlassCard {
-    id: card
-    width: 300
-    height: 84
-    hoverable: false
+// The production header reads structured device measurements. Missing data
+// stays unknown; outdoor weather is unbound until a weather service exists.
+HomeHeader {
+    id: header
+    homeName: "家"
+    outdoorTemperature: "--"
+    sunny: false
+    temperature: measurements.temperature
+    humidity: measurements.humidity
+    airQuality: measurements.airQuality
 
-    Column {
-        anchors.left: parent.left
-        anchors.verticalCenter: parent.verticalCenter
-        anchors.leftMargin: 18
-        spacing: 6
-
-        Row {
-            spacing: 10
-            Text {
-                id: title
-                text: "我的家"
-                color: Theme.glassText
-                font.pixelSize: 20
-                font.bold: true
+    readonly property var measurements: {
+        let temperature = "--"
+        let humidity = "--"
+        let airQuality = "--"
+        const devices = App.devices || []
+        for (const device of devices) {
+            if (!device.online)
+                continue
+            const reading = (App.climateMeasurements || {})[device.did] || ({})
+            if (temperature === "--" && reading.temperature !== undefined) {
+                let value = Number(reading.temperature)
+                if (Number.isFinite(value)) {
+                    if (Math.abs(value) > 60)
+                        value /= 10
+                    temperature = value.toFixed(1) + "°C"
+                }
             }
-            Text {
-                text: App.onCount + " 台开启"
-                color: Theme.glassTextDim
-                font.pixelSize: 14
-                // 用标题的实际高度做底对齐：Row 没有 baseline 可锚
-                anchors.bottom: title.bottom
-                anchors.bottomMargin: 3
+            if (humidity === "--") {
+                let value = reading["relative-humidity"]
+                if (value === undefined)
+                    value = reading.humidity
+                value = Number(value)
+                if (Number.isFinite(value)) {
+                    if (value > 100)
+                        value /= 10
+                    humidity = Math.round(value) + "%"
+                }
             }
+            const text = String(device.metrics || "")
+            const air = text.match(/(?:空气质量|空气|AQI)\s*[:：]?\s*(优|良|轻度污染|中度污染|重度污染)/i)
+            if (airQuality === "--" && air)
+                airQuality = air[1]
         }
-
-        Text {
-            text: App.deviceCount + " 台设备"
-            color: Theme.glassTextDim
-            font.pixelSize: 12
-        }
+        return { temperature: temperature, humidity: humidity, airQuality: airQuality }
     }
 }

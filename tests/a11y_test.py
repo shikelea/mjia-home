@@ -1297,6 +1297,13 @@ class _AudioBackend:
     def read_props(self, _did, names):
         return {n: (42 if n == "volume" else False) for n in names}
 
+    def device_detail(self, did):
+        from app.core.models import ActionInfo, DeviceDetail, PropInfo
+        return DeviceDetail(did, "音箱", "demo.wifispeaker", [
+            PropInfo("volume", "音量", "uint", True, True, (0, 100, 1)),
+            PropInfo("mute-2", "输出静音", "bool", True, True)],
+            [ActionInfo("previous", "上一首"), ActionInfo("next", "下一首")])
+
     def write_prop(self, _did, name, value):
         self.writes.append((name, value))
         return None
@@ -1352,10 +1359,7 @@ _awin._rebuild()
 _awin.show()
 _spin()
 abar = _awin._audio_bar
-abar._apply_state({
-    "vol_range": (0, 100, 1), "vol_name": "volume", "mute_name": "mute-2",
-    "vals": {"volume": 42, "mute-2": False},
-})
+_ab.finish()
 _spin()
 bridge.scan()
 _spin()
@@ -1365,7 +1369,7 @@ _prev, _play, _next, _vol = (abar._btn_prev, abar._btn_play,
 
 # 名称只补缺失文字：数值交给原生 QSlider 的 RangeValuePattern，不重复写
 assert _prev.accessibleName() == "上一首", _prev.accessibleName()
-assert _play.accessibleName() == "暂停", _play.accessibleName()
+assert _play.accessibleName() == "静音", _play.accessibleName()
 assert _next.accessibleName() == "下一首", _next.accessibleName()
 assert _vol.accessibleName() == "音量", _vol.accessibleName()
 assert not _vol.accessibleDescription()
@@ -1380,16 +1384,16 @@ assert _audio_bar(_vol) is abar and _audio_role(_vol, abar) == "volume"
 assert _tray_quick_button_key(_prev) is None
 print("[7h] 名称 / 焦点 / 描述 / 音频栏识别 OK")
 
-# 播放钮的 tooltip 与名称随静音状态同步
-abar._muted = True
-abar._refresh_play_style()
+# 静音钮的 tooltip 与名称随共享状态同步
+abar.controller.toggle_mute()
+_ab.finish()
 bridge.scan()
-assert _play.accessibleName() == "播放", _play.accessibleName()
-abar._muted = False
-abar._refresh_play_style()
+assert _play.accessibleName() == "取消静音", _play.accessibleName()
+abar.controller.toggle_mute()
+_ab.finish()
 bridge.scan()
-assert _play.accessibleName() == "暂停", _play.accessibleName()
-print("[7h] 「暂停 / 播放」状态同步 OK")
+assert _play.accessibleName() == "静音", _play.accessibleName()
+print("[7h] 「静音 / 取消静音」状态同步 OK")
 
 # Tab 链里四个控件连续、无同名重复
 chain = [w for w in _awin.findChildren(QAbstractButton) +
@@ -1398,7 +1402,7 @@ chain = [w for w in _awin.findChildren(QAbstractButton) +
 names = [w.accessibleName() for w in chain]
 assert len(set(names)) == len(names), "Tab 链出现同名重复节点"
 i = names.index("上一首")
-assert names[i:i + 4] == ["上一首", "暂停", "下一首", "音量"], names[i:i + 4]
+assert names[i:i + 4] == ["上一首", "静音", "下一首", "音量"], names[i:i + 4]
 print("[7h] Tab 链四控件连续 OK")
 
 
@@ -1625,8 +1629,7 @@ _eb.finish()
 _spin(20)
 
 # 7) 音频栏按钮回车仍是激活切歌 / 播放，不打开详情
-#    此窗口没有在线音箱，业务 _on_prev 会在 _did 为空时直接返回，因此用
-#    clicked 信号验证「回车走原有激活路径」，而不是看是否真的下发了请求。
+#    没有在线音箱时音频控件应禁用，不能发送任何切歌请求。
 _aprev = _ewin._audio_bar._btn_prev
 assert _tray_device_open_detail(_aprev) is False, "音频栏不能走设备详情分支"
 _audio_clicks = []
@@ -1637,7 +1640,7 @@ _spin()
 _opened.clear()
 _send_key(_aprev, Qt.Key.Key_Return)
 assert _opened == [], "音频栏回车不能打开设备详情"
-assert _audio_clicks, "音频栏回车仍应激活（走原有 clicked）"
+assert not _aprev.isEnabled() and not _audio_clicks, "不可用音箱不能激活切歌"
 _eb.finish()
 _spin(20)
 
@@ -1904,8 +1907,8 @@ assert _board._lock_toggle.toolTip() == "锁定", "锁定往返不改 tooltip"
 # 折叠 / 展开会整窗重建卡片：重建后仍具名、仍可 Tab 聚焦
 _board._collapse_btn.click()
 assert _board.collapsed is True
-_bexpand = next(b for b in _board._tool_buttons if b.toolTip() == "展开挂件")
-assert _bexpand.accessibleName() == "展开挂件", _bexpand.accessibleName()
+_bexpand = next(b for b in _board._tool_buttons if b.toolTip() == "展开桌面组件")
+assert _bexpand.accessibleName() == "展开桌面组件", _bexpand.accessibleName()
 _bexpand.click()
 assert _board.collapsed is False
 bridge.scan()

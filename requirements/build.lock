@@ -1,0 +1,6 @@
+# Windows release compiler baseline; upgrade explicitly with artifact validation.
+setuptools==80.9.0
+wheel==0.45.1
+Nuitka==4.4
+ordered-set==4.1.0
+zstandard==0.25.0

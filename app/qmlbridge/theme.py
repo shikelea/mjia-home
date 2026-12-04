@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # MiHome-Windows: 米家设备的 Windows 桌面控制端
 # Copyright (C) 2026 MiHome-Windows contributors
-"""把 si_theme 的调色板翻译成 QML 单例。
+"""把 si_theme 的调色板通过 context property 映射给 QML。
 
 QML 侧用法：
-    import App.Theme 1.0 as Theme
     Rectangle { color: Theme.palette.card }
     Rectangle { color: Theme.glassFill }
 
@@ -12,8 +11,8 @@ QML 侧用法：
 主题切换时由 ThemeController 调 refresh() 并发 changed 信号，
 QML 的全部绑定自动重算。
 
-注册方式见 app.qml_app.run：
-    qmlRegisterSingletonInstance("App.Theme", 1, 0, "Theme", bridge)
+注入方式见 app.qml_app.run：
+    engine.rootContext().setContextProperty("Theme", bridge)
 """
 
 from __future__ import annotations
@@ -34,7 +33,7 @@ def _to_qml_key(name: str) -> str:
 
 
 class ThemeBridge(QObject):
-    """以 QML 单例 `Theme` 暴露当前调色板与玻璃拟态常量。"""
+    """以 context property `Theme` 暴露当前调色板与玻璃拟态常量。"""
 
     changed = Signal()
 

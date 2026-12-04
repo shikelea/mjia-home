@@ -61,7 +61,10 @@ from app.core import cache as device_cache
 from app.core import icon_store, name_override_store, schedule_store, settings_store
 from app.core.jobs import PRIORITY_CONTROL, PRIORITY_IDLE, JobExecutor
 from app.core.models import DeviceInfo, SceneInfo, is_speaker
-from app.core.scheduler import Scheduler
+from app.core.schedule_coordinator import ScheduleCoordinator
+from app.core.commands import DeviceCommandCoordinator
+from app.core.power_poll import (HiddenPollGate, PowerPollPolicy, submit_power_poll,
+                                 submit_metrics)
 from app.core.service import MijiaService, format_metric
 from app.ui.board_manager import BoardManagerDialog
 from app.ui.device_card import DeviceCard
@@ -72,6 +75,7 @@ from app.ui.schedule_dialog import ScheduleDialog
 from app.ui import si_theme
 from app.ui.si_theme import SiColors, themed_tab_button
 from app.ui.toast import Toast
+from app.ui.persistence import persist
 from app.ui.tray import TrayController, TrayManagerDialog
 from app.ui.voice_fab import VoiceFab
 from app.ui.widgets_board import WidgetsBoard
@@ -91,6 +95,12 @@ _POLL_INTERVAL_MS = 3_000
 _METRICS_INTERVAL_MS = 5 * 60 * 1000
 # 定时任务的扫描间隔：10 秒足以落在目标分钟内，又不会空转太频繁
 _SCHEDULE_INTERVAL_MS = 10_000
+
+
+def _scene_dict(scene: SceneInfo) -> dict:
+    """场景快照：挂件与托盘只认这四个字段（执行只看 scene_id 与 home_id）。"""
+    return {"scene_id": scene.scene_id, "name": scene.name,
+            "home_id": scene.home_id, "home_name": scene.home_name}
 
 
 def _refresh_summary(total: int, added: int, removed: int) -> str:
@@ -197,8 +207,8 @@ class MainWindow(QMainWindow):
         self._web_jobs = JobExecutor(self)
 
         from app import resource_path
-        self.setWindowIcon(QIcon(str(resource_path("app/ui/icon.png"))))
-        self.setWindowTitle("米家 - MiHome for Windows")
+        self.setWindowIcon(QIcon(str(resource_path("app/ui/mihome-logo.png"))))
+        self.setWindowTitle("米家 · mjia-home")
         # 保持原生窗口框架，通过拦截 WM_NCCALCSIZE 抹掉系统标题栏区域：
         # 拖动/双击最大化/最小化动画/Aero Snap/边缘缩放全部由系统原生处理
         self.setWindowFlags(Qt.Window)
@@ -211,7 +221,9 @@ class MainWindow(QMainWindow):
         self._cards: dict[str, DeviceCard] = {}
         # did -> 本地操作版本号：每次用户/定时改这台设备的开关就 +1，
         # 用来丢弃"操作之前发出、操作之后才回来"的轮询结果
-        self._power_gen: dict[str, int] = {}
+        self._commands = DeviceCommandCoordinator()
+        self._poll_policy = PowerPollPolicy()
+        self._poll_requested: list[str] = []
         self._homes: list[str] = []
         self._current_home: str = ""
         self._current_room = _ALL_ROOMS
@@ -255,6 +267,8 @@ class MainWindow(QMainWindow):
         self._scene_cards: dict[str, SceneCard] = {}
         # 场景列表后台拉取防重入
         self._loading_scenes = False
+        # 最近一次场景加载失败的原因；无缓存时场景页据此显示失败态和重试
+        self._scenes_error: str | None = None
         # 产品页名称回退的异步查询防重入
         self._localize_busy = False
         # 已尝试过产品页查询的型号：失败后不再每 5 秒重试（实测该站点
@@ -272,16 +286,20 @@ class MainWindow(QMainWindow):
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(_POLL_INTERVAL_MS)
         self._poll_timer.timeout.connect(self._on_poll_tick)
+        # 所有窗口都藏进托盘时改为 30 秒读一次开关状态
+        self._poll_gate = HiddenPollGate()
         self._metrics_timer = QTimer(self)
         self._metrics_timer.setInterval(_METRICS_INTERVAL_MS)
         self._metrics_timer.timeout.connect(self._refresh_metrics)
         self._metrics_timer.timeout.connect(self._push_tray_metrics)
         # 定时开关：10 秒扫一次，够在目标分钟那一分钟内触发；
         # 判定只认"正点那一分钟"，错过的时刻不补执行（见 core/scheduler.py）
-        self._scheduler = Scheduler()
+        self._scheduler = ScheduleCoordinator(
+            self._jobs, lambda: self._service,
+            lambda did: any(d.did == did for d in self._all_devices), self._commands)
         self._schedule_dialog: ScheduleDialog | None = None
         # 正在执行中的规则 id：一次 tick 到下一次 tick 之间避免重复提交
-        self._schedule_pending: set[str] = set()
+        self._schedule_pending = self._scheduler.pending
         self._schedule_started = False
         self._schedule_timer = QTimer(self)
         self._schedule_timer.setInterval(_SCHEDULE_INTERVAL_MS)
@@ -304,7 +322,7 @@ class MainWindow(QMainWindow):
         # 系统托盘：左键快捷窗口，默认空需用户自主添加
         self._force_quit = False
         try:
-            self._tray = TrayController(self._service, self._jobs, self)
+            self._tray = TrayController(self._service, self._jobs, self, commands=self._commands)
             from app.core.settings_store import get_minimize_to_tray
             self._tray.set_tray_visible(get_minimize_to_tray())
         except Exception as e:
@@ -318,8 +336,10 @@ class MainWindow(QMainWindow):
         # 当前打开的状态明细面板（同一时刻只会有一个）
         self._status_panel = None
         self._board_manager: BoardManagerDialog | None = None
+        # 上一次应用的「桌面挂件」开关值；None 表示本次运行还没应用过
+        self._board_enabled_applied: bool | None = None
         try:
-            self._board = WidgetsBoard(self._service, self._jobs, None)
+            self._board = WidgetsBoard(self._service, self._jobs, None, commands=self._commands)
             self._board.manage_requested.connect(self.show_board_manager)
             self._board.open_device_requested.connect(self._on_open_device)
             # 挂件内开关后回传，保持主界面卡片与开关记忆一致
@@ -367,15 +387,15 @@ class MainWindow(QMainWindow):
         self._settings_btn.clicked.connect(self.show_settings)
 
         self._more_menu = QMenu()
-        self._more_menu.addAction("托盘管理").triggered.connect(self.show_tray_manager)
+        self._more_menu.addAction("管理托盘项目").triggered.connect(self.show_tray_manager)
         self._more_menu.addAction("定时任务").triggered.connect(self.show_schedules)
         # 桌面挂件不再是"随手开关"：在 设置 → 应用功能 里统一启用/停用。
         # 管理入口只在启用时才出现（关闭时它无处可管，留着只会让人误解）
-        self._board_manage_action = QAction("管理桌面挂件", self._more_menu)
+        self._board_manage_action = QAction("管理桌面组件", self._more_menu)
         self._board_manage_action.triggered.connect(self.show_board_manager)
         self._more_menu.addAction(self._board_manage_action)
         # 显隐入口紧跟管理项，同样只在挂件开关开启时出现
-        self._board_toggle_action = QAction("隐藏桌面挂件", self._more_menu)
+        self._board_toggle_action = QAction("隐藏桌面组件", self._more_menu)
         self._board_toggle_action.triggered.connect(self.toggle_board_visible)
         self._more_menu.addAction(self._board_toggle_action)
         # 「关于」固定在菜单最底部
@@ -603,7 +623,7 @@ class MainWindow(QMainWindow):
         bar.setObjectName("titleBar")
         bar.setFixedHeight(32)
 
-        title = QLabel("米家 - MiHome for Windows")
+        title = QLabel("米家 · mjia-home")
         title.setObjectName("titleBarText")
 
         min_btn = self._make_window_button("\uE921", self.showMinimized)
@@ -785,8 +805,16 @@ class MainWindow(QMainWindow):
         if dialog.exec_and_wait() == LoginDialog.Accepted:
             self._startup_load()
         else:
-            QMessageBox.information(self, "未登录", "未完成扫码登录，程序即将退出。")
+            QMessageBox.information(self, "未完成扫码登录", "未完成扫码登录，程序即将退出。")
+            # 必须真正退出：「关闭到托盘」默认开启，普通 close() 只会把窗口
+            # 藏进托盘，进程留在后台却没有任何登录入口。走与托盘「退出」
+            # 相同的路径；还在等扫码的工作线程是 daemon，不会拖住退出
+            self.request_force_quit()
             self.close()
+            from PySide6.QtWidgets import QApplication
+            app = QApplication.instance()
+            if app is not None:
+                app.quit()
 
     def _startup_load(self) -> None:
         """启动加载：缓存命中直接渲染，未命中走在线拉取。
@@ -802,6 +830,9 @@ class MainWindow(QMainWindow):
             self.load_devices()
             return
         devices, known_power, metrics = cached
+        if hasattr(self._service, "seed_device_index"):
+            # 第一轮开关轮询不必为补设备索引再拉一遍设备列表
+            self._service.seed_device_index(devices)
         self._known_power.update(known_power)
         self._metrics.update(metrics)
         self._show_status("已从本地缓存加载，点击右上角菜单刷新可同步最新设备")
@@ -821,11 +852,16 @@ class MainWindow(QMainWindow):
         from app.core import board_store
 
         enabled = board_store.get_enabled()
+        previous = self._board_enabled_applied
+        self._board_enabled_applied = enabled
         if self._board is not None:
-            if enabled:
-                self.show_board()
-            else:
+            if not enabled:
                 self.hide_board()
+            elif previous is not True:
+                # 只在启动或开关刚被打开时显示。开关一直开着时不动显隐：
+                # 用户点 × 收起的挂件只在本次运行里收起，手动刷新、
+                # 关闭设置窗（包括点取消）都不该把它重新弹出来
+                self.show_board()
         # 显隐状态定下来后再同步菜单：显隐项的文案依赖挂件当前是否可见
         self._refresh_board_menu_items()
 
@@ -845,7 +881,7 @@ class MainWindow(QMainWindow):
             # 挂件构造失败时显隐项没有意义（管理入口仍保留，它只依赖设备清单）
             toggle.setVisible(enabled and self._board is not None)
             toggle.setText(
-                "隐藏桌面挂件" if self._board_visible() else "显示桌面挂件")
+                "隐藏桌面组件" if self._board_visible() else "显示桌面组件")
         if self._tray is not None:
             self._tray.set_board_enabled(enabled)
 
@@ -885,51 +921,42 @@ class MainWindow(QMainWindow):
                 for r in result.missed[:3]
             )
             more = "" if len(result.missed) <= 3 else f" 等 {len(result.missed)} 条"
-            Toast.info(
-                self,
-                f"今天已错过定时：{names}{more}（错过的时刻不补执行）",
-                5000,
-            )
+            self._notify(f"今天已错过定时：{names}{more}（错过的时刻不补执行）", 5000)
         for rule in result.due:
             self._run_schedule_rule(rule)
 
     def _run_schedule_rule(self, rule: dict) -> None:
         """把一条到点规则写进控制队列；成功后落 last_fired 防同日重复。"""
-        rule_id = str(rule.get("id", ""))
-        if rule_id in self._schedule_pending:
-            return
-        self._schedule_pending.add(rule_id)
-        did = rule["did"]
-        turn_on = rule["action"] == "on"
-        device = next((d for d in self._all_devices if d.did == did), None)
-        if self._all_devices and device is None:
-            # 设备已从账号里移除：规则保留但不执行，与对话框里的提示一致。
-            # 不 mark_fired，用户把规则改到别的设备后当天仍可生效。
-            logger.info("定时规则指向的设备已不存在，跳过: %s", did)
-            self._schedule_pending.discard(rule_id)
-            return
-        name = device.name if device is not None else did[-6:]
-        today = datetime.now().strftime("%Y-%m-%d")
+        did, turn_on = rule["did"], rule["action"] == "on"
+        name = next((d.name for d in self._all_devices if d.did == did), did[-6:])
 
-        def _on_success(_result=None, rid=rule_id, d=did, on=turn_on,
-                        rname=name, at=rule["time"], date_text=today):
-            self._schedule_pending.discard(rid)
-            schedule_store.mark_fired(rid, date_text)
-            self._scheduler.mark_fired(rid)
-            self._apply_scheduled_state(d, on)
-            Toast.info(self, f"已按定时{'打开' if on else '关闭'}「{rname}」（{at}）", 3000)
+        def success(persistence_error):
+            self._apply_scheduled_state(did, turn_on)
+            if persistence_error:
+                self._notify(f"定时已执行，但执行记录保存失败：{persistence_error}", 5000)
+            else:
+                # 成功只在窗口里提示：每天按时执行的规则不该天天弹系统通知
+                self._notify(
+                    f"已按定时{'打开' if turn_on else '关闭'}「{name}」（{rule['time']}）",
+                    3000, important=False)
 
-        def _on_error(error, rid=rule_id, rname=name, at=rule["time"]):
-            self._schedule_pending.discard(rid)
-            logger.warning("定时任务执行失败 %s %s: %s", rname, at, error)
-            Toast.info(self, f"定时执行失败「{rname}」（{at}）：{error}", 5000)
+        def failure(error):
+            logger.warning("定时任务执行失败 %s: %s", name, error)
+            self._notify(f"定时执行失败「{name}」：{error}", 5000)
 
-        self._jobs.submit(
-            lambda d=did, on=turn_on: self._service.set_power_state(d, on),
-            on_success=_on_success,
-            on_error=_on_error,
-            priority=PRIORITY_CONTROL,
-        )
+        self._scheduler.submit(rule, success, failure)
+
+    def _notify(self, text: str, duration_ms: int, *, important: bool = True) -> None:
+        """提示一条后台结果：窗口可见时用 Toast；窗口隐藏到托盘或最小化时，
+        重要结果（失败、错过）改走托盘的系统通知，否则用户根本看不到。"""
+        hidden = not self.isVisible() or self.isMinimized()
+        if hidden and important and self._tray is not None:
+            try:
+                if self._tray.show_message("米家", text, duration_ms):
+                    return
+            except Exception:
+                logger.warning("托盘系统通知失败", exc_info=True)
+        Toast.info(self, text, duration_ms)
 
     def _apply_scheduled_state(self, did: str, turn_on: bool) -> None:
         """定时执行成功后同步三处界面：主界面卡片、托盘、桌面挂件。"""
@@ -982,6 +1009,9 @@ class MainWindow(QMainWindow):
         if self._loading_devices:
             return
         self._loading_devices = True
+        self._poll_policy.reset()
+        if hasattr(self._service, "reset_capability_retries"):
+            self._service.reset_capability_retries()
         self._refresh_btn.setEnabled(False)
         self._refresh_btn.setToolTip("刷新中…")
         self._show_status("正在获取设备列表…")
@@ -1012,11 +1042,10 @@ class MainWindow(QMainWindow):
     def _apply_devices(self, devices: list[DeviceInfo]) -> None:
         self._all_devices = devices
         self._apply_custom_names()
-        homes = sorted(
-            {d.home_name for d in devices},
-            key=lambda h: (h == "未知", h),
-        )
-        self._homes = [_ALL_HOMES] + homes
+        from app.core.device_scopes import scope_labels
+        self._home_keys = {label: key for key, label in scope_labels(self._all_devices, rooms=False).items()}
+        self._room_keys = {label: key for key, label in scope_labels(self._all_devices).items()}
+        self._homes = [_ALL_HOMES] + sorted(self._home_keys)
         if self._current_home not in self._homes:
             self._current_home = self._homes[0] if self._homes else _ALL_HOMES
         # 默认标签只在首次加载时应用：之后刷新设备要保持用户当前看的
@@ -1055,11 +1084,12 @@ class MainWindow(QMainWindow):
         models = sorted({d.model for d in self._all_devices if d.model})
         if not models:
             return
-        self._jobs.submit(
-            lambda m=models: self._service.icon_urls(m),
-            on_success=self._on_icons_ready,
-            priority=PRIORITY_IDLE,
-        )
+        for model in models:
+            self._jobs.submit(
+                lambda m=model: self._service.icon_urls([m]),
+                on_success=self._on_icons_ready,
+                priority=PRIORITY_IDLE,
+            )
 
     def _on_icons_ready(self, urls: dict[str, str | None]) -> None:
         """图标 URL 就绪：缺图的下发后台下载，下载完成回填当前可见卡片。"""
@@ -1090,11 +1120,8 @@ class MainWindow(QMainWindow):
         云端名单独存一份到 cloud_name，用户恢复默认时直接取回，
         不必等下一次刷新设备列表。
         """
-        overrides = name_override_store.load_all()
-        for device in self._all_devices:
-            if not device.cloud_name:
-                device.cloud_name = device.name
-            device.name = overrides.get(device.did) or device.cloud_name
+        from app.core.device_names import resolve_names
+        self._all_devices = resolve_names(self._all_devices)
 
     def _maybe_localize_names(self) -> None:
         """未改名英文设备用中文名替换显示名（两个来源按序兜底）。
@@ -1277,20 +1304,24 @@ class MainWindow(QMainWindow):
             self._board_manager.activateWindow()
             return
         parent = None if self.isHidden() else self
-        # 场景清单：优先用已缓存的全量场景；没有就现场拉一次（失败则空列表，
-        # 至少设备部分仍可管理，不会因为场景拉取失败打不开对话框）
-        scenes = self._scenes
-        if scenes is None:
-            try:
-                from app.core.models import SceneInfo  # noqa: F401
-                scenes = self._service.scene_list(None)
-            except Exception:
-                scenes = []
-        scenes_dict = [{"scene_id": s.scene_id, "name": s.name,
-                        "home_id": s.home_id, "home_name": s.home_name}
-                       for s in (scenes or [])]
+        # 场景清单按「全部家庭」口径：主界面缓存只在当前家庭为全部时通用。
+        # 没有可用缓存就先打开对话框（已选场景靠快照照常列出），再在后台
+        # 拉取全量清单补进去。之前在这里同步调用 scene_list(None)：它要等
+        # 服务锁，断网或后台正在批量轮询时整个界面会卡到请求超时
+        cached = self._scenes if self._current_home == _ALL_HOMES else None
+        scenes_dict = [_scene_dict(s) for s in (cached or [])]
         dlg = BoardManagerDialog(self._all_devices, parent, scenes=scenes_dict)
         self._board_manager = dlg
+        if cached is None:
+            def deliver(scenes, target=dlg):
+                if self._board_manager is target and shiboken6.isValid(target):
+                    target.add_available_scenes([_scene_dict(s) for s in scenes])
+
+            self._jobs.submit(
+                lambda: self._service.scene_list(None),
+                on_success=deliver,
+                on_error=lambda exc: logger.warning("挂件管理拉取场景失败: %s", exc),
+            )
         dlg.opacity_preview.connect(self._on_board_opacity_preview)
         dlg.columns_preview.connect(self._on_board_columns_preview)
         dlg.background_preview.connect(self._on_board_background_preview)
@@ -1306,7 +1337,7 @@ class MainWindow(QMainWindow):
             # 不兜住的话：previewing 永远停在 True（挂件不再随悬停恢复不透明），
             # _board_manager 也永远不为 None —— 这之后管理窗再也打不开了
             logger.exception("打开挂件管理对话框失败")
-            Toast.info(self, f"挂件管理窗打开失败：{exc}", 4000)
+            Toast.info(self, f"桌面组件管理窗口打开失败：{exc}", 4000)
         finally:
             dlg.deleteLater()
             self._board_manager = None
@@ -1314,11 +1345,11 @@ class MainWindow(QMainWindow):
                 self._board.set_previewing(False)
         if result == QDialog.Accepted:
             from app.core import board_store
-            board_store.save_devices(dlg.selected_dids())
-            board_store.save_scenes(dlg.selected_scenes())
-            board_store.save_order(dlg.ordered_items())
+            if not persist(self, board_store.save_content, dlg.selected_dids(),
+                           scenes=dlg.selected_scenes(), order=dlg.ordered_items()):
+                return
             self._update_board_devices()
-            Toast.info(self, "挂件内容已更新", 2000)
+            Toast.info(self, "桌面组件内容已更新", 2000)
 
     def _on_board_opacity_preview(self, value: float) -> None:
         # 落盘在对话框侧已完成，这里只负责让窗口实时可见
@@ -1327,7 +1358,7 @@ class MainWindow(QMainWindow):
 
     def _on_board_columns_preview(self, value: int) -> None:
         if self._board is not None:
-            self._board.set_columns(value)
+            self._board.set_columns(value, persist=False)
 
     def _on_board_background_preview(self, color) -> None:
         # 落盘在对话框侧已完成，这里只让真实窗口立即换色
@@ -1390,9 +1421,8 @@ class MainWindow(QMainWindow):
             dids = [it["id"] for it in order if it["type"] == "device"]
             scenes = [scene_by_id[it["id"]] for it in order
                       if it["type"] == "scene" and it["id"] in scene_by_id]
-            _ts.save(dids)
-            _ts.save_scenes(scenes)
-            _ts.save_order(order)
+            if not persist(self, _ts.save_content, dids, scenes=scenes, order=order):
+                return
             self._update_tray_devices()
             Toast.info(self, "托盘项目已更新", 2000)
 
@@ -1490,14 +1520,13 @@ class MainWindow(QMainWindow):
         did = self._voice_did
         if did is None:
             return
-        # 设置的默认音箱离线/不在列表 → 已回退：提示里说明，并把
-        # 设置回退为「自动」（否则偏好一直指向离线设备，每次都要回退）
-        from app.core.settings_store import get_default_speaker_did, set_default_speaker_did
+        # 设置的默认音箱离线/不在列表 → 已回退：只在提示里说明，不改偏好。
+        # 首选音箱只是暂时离线，清掉它会让用户的选择永久丢失
+        from app.core.settings_store import get_default_speaker_did
         pref = get_default_speaker_did()
         fallback_note = ""
         if pref and pref != did:
             fallback_note = "（首选音箱离线，已由当前在线音箱代答）"
-            set_default_speaker_did("")
         self._jobs.submit(
             lambda: self._service.run_action(did, "execute-text-directive", [text]),
             on_success=lambda _, note=fallback_note: Toast.info(
@@ -1584,7 +1613,7 @@ class MainWindow(QMainWindow):
         visible = self._visible_devices()
         if self._current_home == _ALL_HOMES:
             return visible
-        return [d for d in visible if d.home_name == self._current_home]
+        return [d for d in visible if d.home_key == self._home_keys.get(self._current_home)]
 
     def _open_status_panel(self, title: str, subtitle: str, groups) -> None:
         """打开状态明细面板（胶囊点击的统一入口）。"""
@@ -1592,9 +1621,9 @@ class MainWindow(QMainWindow):
 
         dlg = StatusPanelDialog(title, subtitle, groups, self)
         # 面板里的设备卡片与主页同款：开关/点开详情都走主窗口同一条链路
-        dlg.power_toggled.connect(self._on_power_clicked)
+        dlg.power_toggled.connect(self._on_status_power)
         dlg.open_requested.connect(self._on_open_device)
-        # 开关结果回来后要回填面板里的卡片（失败回滚也走这里）
+        # 开关结果回来后要回填面板里的卡片并解除忙碌（失败回滚也走这里）
         self._status_panel = dlg
         try:
             dlg.exec()
@@ -1668,20 +1697,29 @@ class MainWindow(QMainWindow):
     def _on_poll_tick(self) -> None:
         if self._poll_in_flight or not self._all_devices:
             return
+        if not self._poll_gate.due():
+            return
         self._refresh_power_states(force=True)
 
     def _poll_dids(self) -> list[str]:
-        """本轮该轮询开关状态的设备：当前可见设备 + 挂件上的设备。
+        """本轮该轮询开关状态的设备：当前可见设备 + 挂件与托盘上的设备。
 
         挂件是**独立于房间/家庭筛选**的常驻面板（见 _update_board_devices）。
         只按 `_visible_devices()` 轮询时，主界面切到别的房间后挂件里的设备
         就被排除在轮询之外——不是停止探测，而是"再也不刷新"：在米家 App
-        里改了开关，挂件上一直显示切换房间那一刻的旧状态。
+        里改了开关，挂件上一直显示切换房间那一刻的旧状态。托盘快捷窗口
+        同理，而且它每次刷新都拿主窗口的值覆盖自己的副本。
         """
         dids = [d.did for d in self._visible_devices() if d.online]
-        if self._board is None:
-            return dids
-        extra = set(self._board.tracked_dids()) - set(dids)
+        extra: set[str] = set()
+        for panel in (self._board, self._tray):
+            if panel is None:
+                continue
+            try:
+                extra.update(panel.tracked_dids())
+            except Exception:
+                logger.warning("读取常驻面板的设备列表失败", exc_info=True)
+        extra -= set(dids)
         if not extra:
             return dids
         online = {d.did: d.online for d in self._all_devices}
@@ -1695,33 +1733,27 @@ class MainWindow(QMainWindow):
         force=True 忽略记忆全量重读（定时轮询）。
         离线设备的云端返回值是最后一次在线时的缓存，不可信，跳过。
         """
-        # 以 DeviceInfo.online 为准：离线设备的云端开关值不可信
-        dids = self._poll_dids()
+        if self._poll_in_flight:
+            return
+        dids = self._poll_policy.select(self._poll_dids())
         if not dids:
             return
-        if not force:
-            dids = [d for d in dids if d not in self._known_power]
-            if not dids:
-                return
-        else:
-            # 轮询仅针对已确认有开关能力的设备，避免无开关设备无效请求
-            dids = [d for d in dids if self._known_power.get(d) is not None]
-            if not dids:
-                return
+        self._poll_requested = dids
         self._poll_in_flight = True
-        # 快照"操作版本号"：轮询回来时若某台设备已被用户操作过，
-        # 说明这条结果比用户的操作旧，必须丢弃（见 _apply_power_states）
-        snapshot = dict(self._power_gen)
-        self._jobs.submit(
-            lambda: self._service.power_states(dids),
-            on_success=lambda states, snap=snapshot: self._apply_power_states(states, snap),
-            on_error=self._on_poll_error,
-        )
+        snapshot = {d: self._commands.revision(d) for d in dids}
+        submit_power_poll(self._jobs, self._service, dids,
+            lambda states, snap=snapshot: self._apply_power_states(states, snap),
+            self._on_poll_error, preparation_jobs=self._web_jobs)
 
     def _on_poll_error(self, error: Exception) -> None:
         # 轮询失败不打断界面，但必须留痕：持续失败意味着网络/凭据异常
         self._poll_in_flight = False
+        self._poll_policy.record(self._poll_requested, {})
         logger.warning("轮询设备开关状态失败: %s", error)
+
+    @property
+    def _power_gen(self):
+        return self._commands.snapshot()
 
     def _bump_power_gen(self, did: str) -> None:
         """标记这台设备的开关状态被"本地操作"改过。
@@ -1731,19 +1763,37 @@ class MainWindow(QMainWindow):
         过一会儿才真的变"）。子设备因为写入要两次请求（子 did 失败→父 did
         重试）耗时更长，这个回弹特别明显。
         """
-        self._power_gen[did] = self._power_gen.get(did, 0) + 1
+        self._commands.advance(did)
 
     def _on_board_power_changed(self, did: str, state) -> None:
         """挂件里点了开关：先记版本号再回写，避免在途轮询把状态盖回去。"""
         self._bump_power_gen(did)
         self._apply_power_state(did, state)
 
+    def on_tray_power_changed(self, did: str, state) -> None:
+        """托盘快捷窗口里点了开关（乐观值、成功值或失败回滚值）。
+
+        不调用 _update_tray_devices：托盘刚点完就整窗重建会打断按钮的
+        忙碌态，托盘自己的副本已是最新值。
+        """
+        if state is None:
+            return
+        self._bump_power_gen(did)
+        self._apply_power_state(did, state)
+        if self._board is not None:
+            try:
+                self._board.apply_power_states({did: state})
+            except Exception:
+                logger.warning("同步挂件开关状态失败", exc_info=True)
+        self._update_count_label()
+
     def _apply_power_states(self, states: dict[str, bool | None],
                             snapshot: dict[str, int] | None = None) -> None:
         self._poll_in_flight = False
+        self._poll_policy.record(self._poll_requested, states)
         stale = {did for did in states
                  if snapshot is not None
-                 and snapshot.get(did, 0) != self._power_gen.get(did, 0)}
+                 and snapshot.get(did, 0) != self._commands.revision(did)}
         if stale:
             # 这批结果里有些设备在请求发出后被操作过：丢弃它们的旧值，
             # 别覆盖用户刚看到的状态
@@ -1801,14 +1851,11 @@ class MainWindow(QMainWindow):
         # 温湿度原始值单独收集：环境胶囊固定展示它们，不能从被用户
         # 改过的副标题文案里反推。候选集取整个可见范围，规格里没有
         # 温湿度属性的会被服务层跳过，不会带来额外请求
-        climate: dict[str, dict[str, float]] = {}
         candidates = [d.did for d in visible]
-        self._jobs.submit(
-            lambda: self._service.read_metrics(
-                dids, selections, climate, candidates),
-            on_success=lambda metrics: self._apply_metrics(metrics, climate),
-            on_error=lambda exc: logger.warning("拉取卡片读数失败: %s", exc),
-        )
+        submit_metrics(self._jobs, self._web_jobs, self._service,
+                       dids, selections, candidates,
+                       lambda result: self._apply_metrics(*result),
+                       lambda exc: logger.warning("拉取卡片读数失败: %s", exc))
 
     def _apply_metrics(self, metrics: dict[str, str | None],
                        climate: dict[str, dict[str, float]] | None = None) -> None:
@@ -1910,8 +1957,8 @@ class MainWindow(QMainWindow):
     def _visible_devices(self) -> list[DeviceInfo]:
         return [
             d for d in self._all_devices
-            if (self._current_home == _ALL_HOMES or d.home_name == self._current_home)
-            and (self._current_room == _ALL_ROOMS or d.room_name == self._current_room)
+            if (self._current_home == _ALL_HOMES or d.home_key == self._home_keys.get(self._current_home))
+            and (self._current_room == _ALL_ROOMS or d.room_key == self._room_keys.get(self._current_room))
             and (not self._hide_no_func or self._device_has_functions(d))
             and (not self._hide_offline or d.online)
         ]
@@ -1970,6 +2017,7 @@ class MainWindow(QMainWindow):
         self._current_room = _ALL_ROOMS
         # 场景列表随家庭范围过滤，切家庭后旧缓存失效
         self._scenes = None
+        self._scenes_error = None
         self._home_btn.setText(f"{home} ▾")
         self._rebuild_tabs()
         self._rebuild_grid()
@@ -2038,11 +2086,12 @@ class MainWindow(QMainWindow):
         这是「没有自定义顺序」时的默认排法，恢复默认与新增标签兜底
         都以它为准。
         """
-        return ([_SCENE_TAB] if self._show_scene_tab else []) + [_ALL_ROOMS] + sorted({
-            d.room_name for d in self._all_devices
-            if (self._current_home == _ALL_HOMES or d.home_name == self._current_home)
-            and d.room_name and d.room_name != "未知"
-        })
+        keys = {d.room_key for d in self._all_devices
+                if (self._current_home == _ALL_HOMES
+                    or d.home_key == self._home_keys.get(self._current_home))
+                and d.room_name and d.room_name != "未知"}
+        return ([_SCENE_TAB] if self._show_scene_tab else []) + [_ALL_ROOMS] + sorted(
+            label for label, key in self._room_keys.items() if key in keys)
 
     @staticmethod
     def _ordered_tabs(tabs: list[str]) -> list[str]:
@@ -2091,8 +2140,9 @@ class MainWindow(QMainWindow):
             return
         # 恢复默认时写空表，让新出现的房间继续按自然顺序排在后面；
         # 若把当时的顺序固化下来，以后新增房间就不会自动归位
-        settings_store.set_room_order([] if restored else order)
-        settings_store.set_default_tab(default_tab)
+        if not persist(self, settings_store.set_room_preferences,
+                       [] if restored else order, default_tab):
+            return
         self._rebuild_tabs()
 
     def _select_room(self, room: str) -> None:
@@ -2189,13 +2239,7 @@ class MainWindow(QMainWindow):
         """场景视图网格：卡片尺寸与设备卡一致，列数换算直接复用。"""
         scenes = self._ordered_scenes()
         if not scenes:
-            # 空状态：居中提示（含「确认无场景」与加载失败两种来源）
-            hint = QLabel("暂无场景，可在米家 APP「智能」中添加")
-            hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            hint.setFont(QFont("Microsoft YaHei UI", 12))
-            hint.setStyleSheet(
-                f"color: {SiColors.TEXT_MUTED}; background: transparent;")
-            self._grid.addWidget(hint, 0, 0)
+            self._grid.addWidget(self._scene_empty_state(), 0, 0)
             return
 
         cols = self._columns_for_width(self._scroll.viewport().width())
@@ -2211,6 +2255,40 @@ class MainWindow(QMainWindow):
             self._scene_cards[scene.scene_id] = card
             self._grid.addWidget(card, index // cols, index % cols)
         self._finalize_grid(cols, rows)
+
+    def _scene_empty_state(self) -> QWidget:
+        """场景页没有卡片时的居中提示：加载中、加载失败、确认没有场景各不相同。
+
+        三种情况以前都显示「暂无场景」，断网用户会被引去米家 APP 里新建场景。
+        """
+        box = QWidget()
+        box.setObjectName("sceneEmptyState")
+        lay = QVBoxLayout(box)
+        lay.setContentsMargins(0, 24, 0, 0)
+        lay.setSpacing(10)
+        failed = (self._scenes is None and self._scenes_error is not None
+                  and not self._loading_scenes)
+        if failed:
+            text = "场景加载失败，请检查网络后重试"
+        elif self._scenes is None:
+            text = "正在加载场景…"
+        else:
+            text = "暂无场景，可在米家 APP「智能」中添加"
+        hint = QLabel(text)
+        hint.setObjectName("sceneEmptyHint")
+        hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hint.setFont(QFont("Microsoft YaHei UI", 12))
+        hint.setStyleSheet(
+            f"color: {SiColors.TEXT_MUTED}; background: transparent;")
+        lay.addWidget(hint)
+        if failed:
+            retry = QPushButton("重试")
+            retry.setObjectName("sceneRetryButton")
+            retry.setCursor(Qt.CursorShape.PointingHandCursor)
+            retry.setToolTip(self._scenes_error or "")
+            retry.clicked.connect(self._load_scenes)
+            lay.addWidget(retry, 0, Qt.AlignmentFlag.AlignHCenter)
+        return box
 
     def _finalize_grid(self, cols: int, rows: int) -> None:
         # 列宽不参与剩余空间分配、布局整体左对齐：卡片宽度固定，窗口
@@ -2424,7 +2502,8 @@ class MainWindow(QMainWindow):
             return
         i, j = order.index(source), order.index(target)
         order[i], order[j] = order[j], order[i]
-        settings_store.set_scene_order(order)
+        if not persist(self, settings_store.set_scene_order, order):
+            return
         self._rebuild_grid()
 
     def _enter_sort_mode(self, did: str) -> None:
@@ -2539,10 +2618,26 @@ class MainWindow(QMainWindow):
             return
         i, j = order.index(source), order.index(target)
         order[i], order[j] = order[j], order[i]
-        settings_store.set_device_order(order)
+        if not persist(self, settings_store.set_device_order, order):
+            return
         self._rebuild_grid()
 
     # ---------- 快速开关 ----------
+
+    def _on_status_power(self, did: str) -> None:
+        """明细面板里的开关：与主页卡片走同一条下发链路。"""
+        card = self._cards.get(did)
+        if card is None or getattr(card, "_busy", False):
+            # 网格里没有这张卡，或主页上的同一台设备还有请求在途：
+            # 不再排队第二条命令，面板按钮回到已知状态
+            self._finish_status_power(did, self._known_power.get(did))
+            return
+        self._on_power_clicked(did)
+
+    def _finish_status_power(self, did: str, state: bool | None) -> None:
+        panel = getattr(self, "_status_panel", None)
+        if panel is not None and shiboken6.isValid(panel):
+            panel.finish_power(did, state)
 
     def _on_power_clicked(self, did: str) -> None:
         card = self._cards.get(did)
@@ -2557,7 +2652,7 @@ class MainWindow(QMainWindow):
                 lambda: self._service.toggle_power(did),
                 on_success=lambda new_state, c=card, d=did:
                     self._on_power_done(c, d, new_state),
-                on_error=lambda err, c=card: self._on_power_failed(c, err),
+                on_error=lambda err, c=card, d=did: self._on_power_failed(c, err, d),
                 priority=PRIORITY_CONTROL,
             )
             return
@@ -2577,6 +2672,7 @@ class MainWindow(QMainWindow):
         )
 
     def _on_power_done(self, card: DeviceCard, did: str, new_state: bool) -> None:
+        self._finish_status_power(did, new_state)
         # 卡片可能在任务排队期间随网格重建被销毁，回调前先确认存活
         if not shiboken6.isValid(card):
             return
@@ -2595,6 +2691,8 @@ class MainWindow(QMainWindow):
                          did: str | None = None,
                          revert_to: bool | None = None) -> None:
         # 乐观翻转失败要回滚，否则界面显示"已开"而设备实际没动
+        if did is not None:
+            self._finish_status_power(did, revert_to)
         if did is not None and revert_to is not None:
             self._bump_power_gen(did)
             self._known_power[did] = revert_to
@@ -2614,15 +2712,23 @@ class MainWindow(QMainWindow):
         if self._loading_scenes:
             return
         self._loading_scenes = True
+        showing_failure = self._scenes_error is not None
+        self._scenes_error = None
+        if (showing_failure and self._scenes is None
+                and self._current_room == _SCENE_TAB):
+            # 失败态换回加载中（重试按钮点下后的即时反馈）
+            self._rebuild_grid()
         self._jobs.submit(
-            lambda: self._service.scene_list(
-                None if self._current_home == _ALL_HOMES else self._current_home),
+            lambda: self._service.scene_list(home_id=next(
+                (d.home_id for d in self._all_devices
+                 if d.home_key == self._home_keys.get(self._current_home)), None)),
             on_success=self._on_scenes_loaded,
             on_error=self._on_scenes_failed,
         )
 
     def _on_scenes_loaded(self, scenes: list[SceneInfo]) -> None:
         self._loading_scenes = False
+        self._scenes_error = None
         self._scenes = scenes
         if self._current_room == _SCENE_TAB:
             self._rebuild_grid()
@@ -2631,11 +2737,14 @@ class MainWindow(QMainWindow):
     def _on_scenes_failed(self, error: Exception) -> None:
         # 网络失败不打断界面：保留已有缓存，仅提示
         self._loading_scenes = False
+        self._scenes_error = str(error) or type(error).__name__
         logger.warning("加载场景失败: %s", error)
         if self._current_room != _SCENE_TAB:
             # 预取失败且用户不在场景视图：静默；进场景页时会重新拉取
             return
         if self._scenes is None:
+            # 没有缓存：把「加载中」换成失败态和重试按钮
+            self._rebuild_grid()
             self._show_status("场景加载失败", 4000)
         else:
             Toast.info(self, f"场景刷新失败：{error}", 4000)
@@ -2668,10 +2777,18 @@ class MainWindow(QMainWindow):
     # ---------- 详情 ----------
 
     def _on_open_device(self, did: str) -> None:
+        self.open_device_detail(did, self)
+
+    def open_device_detail(self, did: str, parent=None) -> None:
+        """打开设备详情。主窗、挂件、明细面板、托盘共用这一条链路。
+
+        托盘传 parent=None，详情独立于主窗口显隐；改名、改外显、开关等
+        回传信号照样接到主窗口，由它同步卡片、挂件、托盘和缓存。
+        """
         device = next((d for d in self._all_devices if d.did == did), None)
         if device is None:
             return
-        dialog = DeviceDetailDialog(self._service, self._jobs, device, self)
+        dialog = DeviceDetailDialog(self._service, self._jobs, device, parent, commands=self._commands)
         # 详情内取到温湿度后直接回写卡片与缓存（手动刷新的即时反馈）
         dialog.panel.metrics_updated.connect(self._on_detail_metrics)
         dialog.panel.name_changed.connect(self._on_device_name_changed)
@@ -2685,14 +2802,23 @@ class MainWindow(QMainWindow):
                 self._on_metrics_config_changed)
             dialog.panel.metrics_updated.disconnect(self._on_detail_metrics)
         dialog.deleteLater()
-        # 详情期间可能在面板里改过开关，关闭后读一次回填卡片；
-        # 无开关能力的设备返回 None 直接跳过
-        if did in self._cards:
+        # 详情期间可能在面板里改过开关，关闭后读一次回填所有入口；
+        # 无开关能力的设备返回 None 直接跳过。设备不在当前网格里时
+        # （从托盘或挂件打开）也要读：那里的按钮同样需要真实状态
+        if did in self._cards or self._known_power.get(did) is not None:
             self._jobs.submit(
                 lambda: self._service.power_state(did),
-                on_success=lambda state, d=did: self._apply_power_state(d, state),
+                on_success=lambda state, d=did: self._on_detail_power_read(d, state),
                 on_error=lambda exc: logger.warning("详情关闭后回读开关失败: %s", exc),
             )
+
+    def _on_detail_power_read(self, did: str, state: bool | None) -> None:
+        if state is None:
+            return
+        self._apply_power_state(did, state)
+        self._update_tray_devices()
+        if self._board is not None:
+            self._board.apply_power_states({did: self._known_power.get(did)})
 
     # ---------- 资源 ----------
 
@@ -2732,6 +2858,7 @@ class MainWindow(QMainWindow):
             self._schedule_timer.stop()
         except Exception:
             pass
+        self._scheduler.shutdown()
         self._jobs.shutdown()
         self._web_jobs.shutdown()
         super().closeEvent(event)

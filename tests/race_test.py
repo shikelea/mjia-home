@@ -115,4 +115,73 @@ print("4. 挂件：过期轮询不覆盖本地操作 OK")
 
 jobs.shutdown()
 board_store.save_devices([])
+# ---------- 5. 详情工作台共享属性版本，跨设备回调不能写入当前界面 ----------
+from types import SimpleNamespace
+from PySide6.QtWidgets import QWidget
+from app.ui.workbench_panel import WorkbenchPanel
+from tests.fakes import FakeJobs
+
+class Section(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.prop = SimpleNamespace(name="brightness", readable=True)
+        self.values = []
+    def refresh_value(self, value):
+        self.values.append(value)
+
+fake_jobs = FakeJobs()
+fake_service = SimpleNamespace(read_props=lambda *args: {"brightness": 20},
+                               write_prop=lambda *args: None)
+workbench = WorkbenchPanel(fake_service, fake_jobs)
+workbench._current_did = "d1"
+first_section = Section()
+workbench._sections = {"brightness": first_section}
+workbench._reload_readings()
+_, first_read_success, _ = fake_jobs.tasks.pop(0)
+workbench._write(first_section.prop, "brightness", 80)
+first_read_success({"brightness": 20})
+assert not first_section.values, "Old property read overwrote a newer detail write"
+workbench._reload_readings()
+_, previous_device_success, _ = fake_jobs.tasks.pop(1)
+workbench._request_generation += 1
+workbench._current_did = "d2"
+second_section = Section()
+workbench._sections = {"brightness": second_section}
+previous_device_success({"brightness": 20})
+assert not second_section.values, "Previous device read crossed the detail boundary"
+fake_jobs.shutdown()
+from unittest.mock import patch
+from app.ui.board_manager import BoardManagerDialog
+from app.core import workbench_store
+
+workbench._active_keys = ["first", "second"]
+workbench_store.save("d2", workbench._active_keys)
+with patch("app.core._json_store.os.replace", side_effect=PermissionError("denied")), \
+        patch("app.ui.toast.Toast.info") as toast:
+    workbench._on_add("third")
+    workbench._on_delete("first")
+    workbench._on_move("first", 1)
+    assert workbench._active_keys == ["first", "second"]
+    old_columns, old_locked, old_bg = board.columns(), board.is_locked(), board.bg()
+    board.set_columns(2)
+    board.set_locked(not old_locked)
+    board.set_bg("#123456")
+    assert (board.columns(), board.is_locked(), board.bg()) == (old_columns, old_locked, old_bg)
+    assert toast.call_count == 6
+
+manager = BoardManagerDialog([])
+with patch.object(board_store, "set_opacity", wraps=board_store.set_opacity) as save:
+    for value in range(40, 50):
+        manager._opacity_slider.setValue(value)
+    assert save.call_count == 0
+    assert manager.flush_preferences() and save.call_count == 1
+with patch("app.core._json_store.os.replace", side_effect=PermissionError("denied")), \
+        patch("app.ui.toast.Toast.info"):
+    manager._opacity_slider.setValue(80)
+    assert not manager.flush_preferences()
+    assert manager._opacity_slider.value() == 49
+manager.deleteLater()
+workbench.deleteLater()
+print("5. 详情：属性版本与设备切换保护 OK")
+print("6. Widgets 保存失败保持状态，透明度去抖及回滚 OK")
 print("RACE REGRESSION ALL PASS")

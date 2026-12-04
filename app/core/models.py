@@ -8,6 +8,7 @@ core.service 适配层，界面层永远只依赖这里的稳定类型。
 """
 
 from dataclasses import dataclass
+from urllib.parse import quote
 
 
 @dataclass
@@ -27,6 +28,16 @@ class DeviceInfo:
     spec_type: str = ""
     # 云端原始名称：用户自定义名称覆盖 name 后，恢复默认时从这里取值
     cloud_name: str = ""
+    home_id: str = ""
+    room_id: str = ""
+
+    @property
+    def home_key(self) -> str:
+        return "home:" + quote(self.home_id or "name:" + self.home_name, safe="")
+
+    @property
+    def room_key(self) -> str:
+        return self.home_key + "/room:" + quote(self.room_id or "name:" + self.room_name, safe="")
 
 
 @dataclass
@@ -61,6 +72,7 @@ class DeviceDetail:
     model: str
     props: list[PropInfo]
     actions: list[ActionInfo]
+    spec_type: str = ""
 
 
 @dataclass

@@ -44,6 +44,29 @@ def _action_color(action: str) -> str:
     return SiColors.THEME if action == "on" else SiColors.STATE_OFF
 
 
+def _device_labels(devices: list[DeviceInfo]) -> list[str]:
+    """下拉里每台设备的显示文字，保证互不相同。
+
+    默认「设备名 · 房间」。两个家庭各有一盏「卧室 · 台灯」很常见，
+    文字一样时按文字查设备只能找到第一台，规则会绑到另一个家里的
+    灯上。重名的一组里家庭名各不相同就补家庭名，否则补 did 尾号。
+    """
+    base = [f"{d.name} · {d.room_name}" for d in devices]
+    groups: dict[str, list[int]] = {}
+    for index, text in enumerate(base):
+        groups.setdefault(text, []).append(index)
+    labels = list(base)
+    for text, indexes in groups.items():
+        if len(indexes) < 2:
+            continue
+        homes = [devices[i].home_name for i in indexes]
+        by_home = all(homes) and len(set(homes)) == len(homes)
+        for i in indexes:
+            suffix = devices[i].home_name if by_home else f"…{devices[i].did[-6:]}"
+            labels[i] = f"{text}（{suffix}）"
+    return labels
+
+
 class ScheduleDialog(OverlayDialog):
     """定时任务管理：新增 / 启用停用 / 删除。"""
 
@@ -149,7 +172,8 @@ class ScheduleDialog(OverlayDialog):
 
         row = QHBoxLayout()
         row.setSpacing(6)
-        labels = [f"{d.name} · {d.room_name}" for d in self._devices]
+        labels = _device_labels(self._devices)
+        self._device_labels = labels
         # 设备可能几十台，普通下拉要滚很久 —— 做成可输入搜索：
         # 输入任意片段（不区分大小写、包含匹配）即可筛出候选。
         self._device_combo = themed_combo(
@@ -157,9 +181,11 @@ class ScheduleDialog(OverlayDialog):
         # themed_combo 给设置页的窄下拉定了 112px 固定宽，这里要放开
         self._device_combo.setMinimumWidth(150)
         self._device_combo.setMaximumWidth(16777215)
-        for i, text in enumerate(labels):
+        for i, (text, device) in enumerate(zip(labels, self._devices)):
             # 名字被截断时，悬停能看到完整「设备名 · 房间」
             self._device_combo.setItemData(i, text, Qt.ItemDataRole.ToolTipRole)
+            # 选中项按 did 认设备，不靠显示文字
+            self._device_combo.setItemData(i, device.did, Qt.ItemDataRole.UserRole)
         completer = QCompleter(labels, self._device_combo)
         completer.setFilterMode(Qt.MatchFlag.MatchContains)
         completer.setCaseSensitivity(Qt.CaseSensitivity.CaseInsensitive)
@@ -261,17 +287,28 @@ class ScheduleDialog(OverlayDialog):
         """把下拉框里的文本解析成设备。
 
         可搜索之后，用户可能只输入了片段没从候选里点选，所以不能只看
-        currentIndex：先按完整标签精确匹配，再退化为"唯一包含匹配"
-        （只命中一台才认，命中多台视为有歧义，交给用户继续输入）。
+        currentIndex：
+        1. 文本就是当前选中项的文字时，按该项存的 did 取设备；
+        2. 否则按完整标签精确匹配；
+        3. 再退化为包含匹配。
+        后两步都只认唯一命中，命中多台视为有歧义，交给用户继续输入。
         """
-        text = self._device_combo.currentText().strip()
+        combo = self._device_combo
+        text = combo.currentText().strip()
         if not text:
             return None
-        for device in self._devices:
-            if f"{device.name} · {device.room_name}" == text:
+        index = combo.currentIndex()
+        if index >= 0 and combo.itemText(index).strip() == text:
+            did = combo.itemData(index, Qt.ItemDataRole.UserRole)
+            device = next((d for d in self._devices if d.did == did), None)
+            if device is not None:
                 return device
-        hits = [d for d in self._devices
-                if text.lower() in f"{d.name} · {d.room_name}".lower()]
+        labels = getattr(self, "_device_labels", None) or _device_labels(self._devices)
+        exact = [d for d, label in zip(self._devices, labels) if label == text]
+        if exact:
+            return exact[0] if len(exact) == 1 else None
+        needle = text.lower()
+        hits = [d for d, label in zip(self._devices, labels) if needle in label.lower()]
         return hits[0] if len(hits) == 1 else None
 
     def _on_add(self) -> None:
@@ -288,7 +325,11 @@ class ScheduleDialog(OverlayDialog):
             Toast.info(self, "时间不合法，请重新选择", 3000)
             return
         action = "on" if self._action_combo.currentIndex() == 0 else "off"
-        rule = schedule_store.add(device.did, time_text, action)
+        try:
+            rule = schedule_store.add(device.did, time_text, action)
+        except OSError as exc:
+            Toast.info(self, str(exc), 5000)
+            return
         if rule is None:
             return
         self._rebuild()
@@ -396,11 +437,23 @@ class ScheduleDialog(OverlayDialog):
         return row
 
     def _on_enabled(self, rule_id: str, enabled: bool) -> None:
-        schedule_store.set_enabled(rule_id, enabled)
+        from app.ui.toast import Toast
+        try:
+            schedule_store.set_enabled(rule_id, enabled)
+        except OSError as exc:
+            self._rebuild()
+            Toast.info(self, str(exc), 5000)
+            return
         self.rules_changed.emit()
 
     def _on_delete(self, rule_id: str) -> None:
-        if schedule_store.remove(rule_id):
+        from app.ui.toast import Toast
+        try:
+            removed = schedule_store.remove(rule_id)
+        except OSError as exc:
+            Toast.info(self, str(exc), 5000)
+            return
+        if removed:
             self._rebuild()
             self.rules_changed.emit()
 

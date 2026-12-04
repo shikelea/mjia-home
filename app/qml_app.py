@@ -8,8 +8,8 @@
   - ThemeBridge 作为 context property "Theme" 注入
   - 主题切换经 ThemeController → ThemeBridge.refresh() 广播
 
-热更新：与原型一致，监听 app/qml 下所有 .qml，保存即重载（仅开发模式，
-MIHOME_QML_HOT=1 或未打包时默认开启）。
+热更新：监听主界面与原型依赖，加载成功后替换主窗口（仅开发模式，
+MIHOME_QML_HOT=1 或未打包时默认开启）；独立桌面挂件需重启查看 QML 修改。
 """
 
 from __future__ import annotations
@@ -19,73 +19,58 @@ import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QFileSystemWatcher, QTimer, QUrl
-from PySide6.QtGui import QGuiApplication, QFont
+from PySide6.QtCore import QTimer, QUrl
+from PySide6.QtGui import QFont, QIcon
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow, QSGRendererInterface
+from PySide6.QtWidgets import QApplication
 
+from app import is_packaged, resource_path
 from app.core import settings_store
 from app.core.service import MijiaService
 from app.qmlbridge.app_vm import AppVM
+from app.qmlbridge.asset_catalog import AssetCatalog
+from app.qmlbridge.board_controller import BoardController
+from app.qmlbridge.floor_plan_controller import FloorPlanController
+from app.qmlbridge.hot_reload import HotReloader
+from app.qmlbridge.orchestration_controller import OrchestrationController
+from app.qmlbridge.scene_geometry import register_scene_types
+from app.qmlbridge.session_controller import SessionController
+from app.qmlbridge.tray_panel_controller import TrayPanelController
 from app.qmlbridge.theme import ThemeBridge
 from app.ui.theme_service import ThemeController, apply_theme
 
 logger = logging.getLogger(__name__)
 
-QML_DIR = Path(__file__).resolve().parent / "qml"
-
-
-class HotReloader:
-    """QML 热重载：文件变化后清组件缓存并重设 source。
-
-    与原型里验证过的实现一致（阶段 0 验收：延迟约 0.18s）。
-    """
-
-    def __init__(self, engine: QQmlApplicationEngine, root_qml: Path) -> None:
-        self._engine = engine
-        self._root = root_qml
-        self._watcher = QFileSystemWatcher()
-        self._pending = QTimer()
-        self._pending.setSingleShot(True)
-        self._pending.setInterval(180)
-        self._pending.timeout.connect(self._reload)
-        self._watcher.fileChanged.connect(self._on_changed)
-        self._watcher.directoryChanged.connect(self._on_changed)
-        self.refresh_paths()
-
-    def refresh_paths(self) -> None:
-        watched = self._watcher.files() + self._watcher.directories()
-        if watched:
-            self._watcher.removePaths(watched)
-        dirs = {str(p) for p in QML_DIR.rglob("*") if p.is_dir()} | {str(QML_DIR)}
-        if dirs:
-            self._watcher.addPaths(sorted(dirs))
-        files = [str(p) for pattern in ("*.qml", "*.js")
-                 for p in QML_DIR.rglob(pattern)]
-        if files:
-            self._watcher.addPaths(files)
-
-    def _on_changed(self, _path: str) -> None:
-        self._pending.start()
-
-    def _reload(self) -> None:
-        logger.info("[hot] reloading QML ...")
-        self._engine.clearComponentCache()
-        self.refresh_paths()
-        self._engine.load(QUrl.fromLocalFile(str(self._root)))
+QML_DIR = resource_path("app/qml")
 
 
 def run(argv: list[str] | None = None) -> int:
     argv = list(sys.argv if argv is None else argv)
+    # 原生 Windows Controls 样式不支持项目自绘的背景与滚动条部件。
+    os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
+    # Python QQuick3DGeometry 的同步需留在 GUI 线程，避免渲染线程等待 GIL。
+    os.environ.setdefault("QSG_RENDER_LOOP", "basic")
     shot_path: Path | None = None
     if "--shot" in argv:
         idx = argv.index("--shot")
         if idx + 1 < len(argv):
             shot_path = Path(argv[idx + 1]).resolve()
 
+    from app.bootstrap import _apply_ui_scale_env, _enable_qt_accessibility, _install_qt_translator
+    _apply_ui_scale_env()
+    _enable_qt_accessibility()
     QQuickWindow.setGraphicsApi(QSGRendererInterface.GraphicsApi.Direct3D11)
-    app = QGuiApplication(argv)
-    app.setApplicationName("MiHome-Windows-QML")
+    # Native tray menus need QApplication; the main UI remains QtQuick/Basic.
+    app = QApplication(argv)
+    app.setApplicationName("mjia-home")
+    app.setApplicationDisplayName("mjia-home")
+    app.setWindowIcon(QIcon(str(resource_path("app/ui/mihome-logo.png"))))
+    from app.core.single_instance import install_single_instance
+    instance = install_single_instance(app)
+    if instance is None:
+        return 0
+    _install_qt_translator(app)
 
     # 字体：与 run.py 保持一致
     font = QFont("Microsoft YaHei UI", 9)
@@ -94,39 +79,69 @@ def run(argv: list[str] | None = None) -> int:
     app.setFont(font)
 
     # 主题：先按设置初始化 si_theme，再建桥
-    apply_theme(settings_store.get_theme_mode())
+    apply_theme(settings_store.get_theme_mode(), use_siui=False)
     theme_bridge = ThemeBridge()
 
     # 主题切换 → 桥刷新
-    controller = ThemeController()
+    controller = ThemeController(use_siui=False)
     controller.theme_changed.connect(lambda _mode: theme_bridge.refresh())
 
     # 视图模型
     service = MijiaService()
     vm = AppVM(service=service)
     vm.set_theme_controller(controller)
+    orchestration = OrchestrationController(vm, vm)
 
+    register_scene_types()
     engine = QQmlApplicationEngine()
+    session = SessionController(app, engine, force_visible=shot_path is not None)
+    tray_panel = TrayPanelController(engine, vm, anchor=session.tray_geometry)
+    session.quickRequested.connect(tray_panel.set_visible)
+    tray_panel.visibilityChanged.connect(session.set_quick_visible)
+    tray_panel.mainRequested.connect(session.activate_main)
+    vm.settingsChanged.connect(session.sync_settings)
+    asset_catalog = AssetCatalog(engine)
+    floor_plan_controller = FloorPlanController(parent=engine)
     root_qml = QML_DIR / "app" / "main.qml"
     # Theme 用 context property 而非 qmlRegisterSingletonInstance：
     # PySide6 6.12 的该 API 绑定参数校验有误（type+callback 形式被拒），
     # context property 简单可靠，且 prototype 阶段已验证。
     engine.rootContext().setContextProperty("Theme", theme_bridge)
     engine.rootContext().setContextProperty("App", vm)
+    engine.rootContext().setContextProperty("Automation", orchestration)
     engine.rootContext().setContextProperty("Detail", vm.detail_vm)
+    board_controller = BoardController(engine, vm, engine)
+    engine.rootContext().setContextProperty("BoardController", board_controller)
+    engine.rootContext().setContextProperty("SceneAssets", asset_catalog)
+    engine.rootContext().setContextProperty("FloorPlanStore", floor_plan_controller)
+    engine.rootContext().setContextProperty("WindowSession", session)
+    engine.rootContext().setContextProperty("StartupAnimationEnabled", shot_path is None)
     engine.load(QUrl.fromLocalFile(str(root_qml)))
 
     if not engine.rootObjects():
         logger.fatal("QML 加载失败")
+        session.shutdown()
+        tray_panel.shutdown()
+        vm.shutdown()
+        instance.release()
         return 1
 
     window = engine.rootObjects()[0]
+    session.attach_window(window)
+    instance.activationRequested.connect(session.activate_main)
     vm.start()
+    board_controller.restore()
 
-    if shot_path is None and os.environ.get("MIHOME_QML_HOT", "1") == "1":
-        HotReloader(engine, root_qml)
-        logger.info("[hot] watching %s — 保存 .qml 即生效", QML_DIR)
+    hot_reload_default = "0" if is_packaged() else "1"
+    if shot_path is None and os.environ.get(
+            "MIHOME_QML_HOT", hot_reload_default) == "1":
+        app._qml_hot_reloader = HotReloader(engine, root_qml)  # type: ignore[attr-defined]
+        app._qml_hot_reloader.rootReplaced.connect(session.attach_window)
+        logger.info("[hot] 主界面与原型依赖热重载已启用；独立挂件需重启")
 
+    app.aboutToQuit.connect(board_controller.shutdown)
+    app.aboutToQuit.connect(tray_panel.shutdown)
+    app.aboutToQuit.connect(orchestration.shutdown)
     app.aboutToQuit.connect(vm.shutdown)
 
     if shot_path is not None:
@@ -213,4 +228,7 @@ def run(argv: list[str] | None = None) -> int:
         else:
             QTimer.singleShot(2500, _grab)
 
-    return app.exec()
+    try:
+        return app.exec()
+    finally:
+        instance.release()

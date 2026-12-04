@@ -30,8 +30,15 @@ def restart_app() -> None:
     os.environ["MIHOME_RESTARTED"] = "1"
 
     # 先起新进程（不受旧进程锁影响），旧进程随即退出释放资源
-    QProcess.startDetached(executable, argv)
-    app.quit()
+    try:
+        result = QProcess.startDetached(executable, argv)
+    finally:
+        os.environ.pop("MIHOME_RESTARTED", None)
+    started = result[0] if isinstance(result, tuple) else result
+    if started:
+        app.quit()
+    else:
+        raise RuntimeError("新进程启动失败，当前窗口已保留")
 
 
 def _launch_command(args: list[str]):

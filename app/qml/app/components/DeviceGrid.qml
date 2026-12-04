@@ -9,42 +9,60 @@ Item {
     // 网格区域高度 = 总高度 - 筛选条
     readonly property int tabBarHeight: 36
 
+    // Called immediately before this view is unloaded.  Clearing the model
+    // first lets GridView cancel outstanding asynchronous delegate incubations.
+    function releaseDelegates(): void {
+        grid.model = []
+    }
+
     // ---- 房间筛选条 ----
-    Row {
+    // A plain Row was clipped by the panel, so with many rooms the last tabs
+    // could not be reached; it scrolls now, like the home page room filter.
+    ListView {
         id: tabBar
+        objectName: "deviceGridRoomTabs"
         anchors.left: parent.left
+        anchors.right: parent.right
         anchors.top: parent.top
+        height: 30
+        orientation: ListView.Horizontal
         spacing: 6
+        clip: true
+        boundsBehavior: Flickable.StopAtBounds
+        // 第一项固定是「全部」
+        model: [""].concat(App.rooms)
 
-        Repeater {
-            // 第一项固定是「全部」
-            model: [""].concat(App.rooms)
+        delegate: Button {
+            id: tab
+            required property string modelData
+            required property int index
+            readonly property bool active: App.currentRoom === modelData
 
-            Rectangle {
-                id: tab
-                required property string modelData
-                readonly property bool active: App.currentRoom === modelData
-
-                width: tabLabel.implicitWidth + 24
-                height: 30
+            objectName: "deviceGridRoomTab_" + index
+            width: tabLabel.implicitWidth + 24
+            height: 30
+            padding: 0
+            Accessible.name: "筛选房间：" + App.room_label(modelData)
+            contentItem: Text {
+                id: tabLabel
+                text: App.room_label(tab.modelData)
+                color: tab.active ? Theme.glassText : Theme.glassTextDim
+                font.pixelSize: 12
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+            }
+            background: Rectangle {
                 radius: 15
-                color: active ? Qt.rgba(1, 1, 1, 0.28) : Qt.rgba(1, 1, 1, 0.08)
-                border.width: 1
-                border.color: active ? Qt.rgba(1, 1, 1, 0.5) : Qt.rgba(1, 1, 1, 0.15)
-
-                Text {
-                    id: tabLabel
-                    anchors.centerIn: parent
-                    text: tab.modelData.length ? tab.modelData : "全部"
-                    color: tab.active ? Theme.glassText : Theme.glassTextDim
-                    font.pixelSize: 12
-                }
-
-                TapHandler {
-                    onTapped: App.select_room(tab.modelData)
-                }
-
+                color: tab.active ? Qt.rgba(1, 1, 1, 0.28)
+                                  : tab.hovered ? Qt.rgba(1, 1, 1, 0.14) : Qt.rgba(1, 1, 1, 0.08)
+                border.width: tab.visualFocus ? 2 : 1
+                border.color: tab.visualFocus ? Theme.accent
+                              : tab.active ? Qt.rgba(1, 1, 1, 0.5) : Qt.rgba(1, 1, 1, 0.15)
                 Behavior on color { ColorAnimation { duration: 120 } }
+            }
+            onClicked: {
+                App.select_room(modelData)
+                tabBar.positionViewAtIndex(index, ListView.Contain)
             }
         }
     }

@@ -251,8 +251,8 @@ _WINDOW_TITLES = {
     "RoomOrderDialog": "调整房间标签顺序",
     "RenameDeviceDialog": "修改设备名称",
     "MetricsPickDialog": "选择卡片显示的值",
-    "BoardManagerDialog": "管理桌面挂件",
-    "TrayManagerDialog": "管理托盘快捷控制",
+    "BoardManagerDialog": "管理桌面组件",
+    "TrayManagerDialog": "管理托盘项目",
     "TrayQuickWindow": "托盘快捷控制",
     "StatusPanelDialog": "环境状态明细",
     "AddDrawer": "添加设备功能",
@@ -437,8 +437,7 @@ def _tray_quick_window(w: QWidget) -> QWidget | None:
 def _tray_quick_row(w: QWidget, win: QWidget) -> QWidget | None:
     """从按钮往上找带 _did / _scene_id 的托盘行（只认 trayRow 卡片）。
 
-    顶部音频栏 ``_TrayAudioBar`` 也存了 ``_did``（当前控制的音箱），
-    只按属性找会把「上一首 / 播放 / 下一首」误判成某台设备的开关，
+    顶部音频栏使用共享音频控制器，不能把「上一首 / 静音 / 下一首」误判成设备开关；
     进而装错忙碌守卫、抢走 Tab 锚点。设备行与场景行都带
     ``objectName == "trayRow"``，据此精确限定。
     """
@@ -1140,7 +1139,7 @@ def _guard_board_lock_shortcut(board: QWidget) -> None:
         def toggle(_b=board):
             was_locked = bool(_b.is_locked())
             _b.set_locked(not was_locked)
-            announce_static("挂件已解锁" if was_locked else "挂件已锁定")
+            announce_static("桌面组件已解锁" if was_locked else "桌面组件已锁定")
 
         shortcut.activated.connect(toggle)
         board._a11y_lock_shortcut = shortcut
@@ -1369,7 +1368,7 @@ def _describe_slider(w: QWidget, owner: QWidget | None = None) -> tuple[str, str
 def _describe_audio_control(w: QWidget, bar: QWidget) -> tuple[str, str] | None:
     """托盘音频栏控件的名称；None 表示本规则不接管，交回通用推导。
 
-    - 三个图标按钮：tooltip 就是用途，播放 / 暂停还会随静音状态更新；
+    - 三个图标按钮：tooltip 就是用途，静音 / 取消静音会随输出状态更新；
     - 音量条：只写「音量」。它是**原生 QSlider**，Qt 的 UIA 会提供
       RangeValuePattern（CurrentValue / Minimum / Maximum），读屏自己会
       朗读当前音量；名称里再抄一遍数值会变成「音量，42 … 42」。
@@ -1383,7 +1382,7 @@ def _describe_audio_control(w: QWidget, bar: QWidget) -> tuple[str, str] | None:
     tip = w.toolTip().strip()
     if tip:
         return tip, ""
-    return {"prev": "上一首", "next": "下一首", "play": "播放"}[role], ""
+    return {"prev": "上一首", "next": "下一首", "play": "静音"}[role], ""
 
 
 def _describe(w: QWidget, *,
@@ -1587,7 +1586,7 @@ class AccessibilityBridge(QObject):
         app.installEventFilter(self)
         self._timer = QTimer(self)
         self._timer.setInterval(self._SCAN_INTERVAL_MS)
-        self._timer.timeout.connect(self.scan)
+        self._timer.timeout.connect(self._periodic_scan)
         self._timer.start()
         QTimer.singleShot(0, self.scan)
 
@@ -1728,6 +1727,18 @@ class AccessibilityBridge(QObject):
             # 无障碍层的任何异常都不能影响主程序
             pass
         return False
+
+    def _periodic_scan(self) -> None:
+        """定时补扫只在有读屏等辅助技术连接时做。
+
+        每 800 毫秒遍历全部控件（含隐藏的）重算无障碍名称和播报，没有
+        辅助技术连接时这些名称没人读。新建、显示、启用状态变化触发的
+        事件驱动扫描照常进行，键盘焦点恢复和快捷键不受影响；辅助技术
+        一接入，下一轮定时扫描就把名称补齐。
+        """
+        if QAccessible is not None and not QAccessible.isActive():
+            return
+        self.scan()
 
     def _schedule_scan(self) -> None:
         if self._pending or self._scanning:

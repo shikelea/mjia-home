@@ -42,10 +42,14 @@ class Scheduler:
     def rules(self) -> list[dict]:
         return list(self._rules)
 
-    def tick(self, now: datetime | None = None) -> TickResult:
-        """按当前时刻判定该执行 / 该报错过的规则。"""
+    def tick(self, now: datetime | None = None, skip=frozenset()) -> TickResult:
+        """按当前时刻判定该执行 / 该报错过的规则。
+
+        skip 里的规则 id 本次不判错过（调用方仍有它的在途任务），之后照常判定。
+        """
         moment = now or datetime.now()
         today = moment.strftime("%Y-%m-%d")
+        self._reported_miss = {key for key in self._reported_miss if key[1] == today}
         hhmm = moment.strftime("%H:%M")
         due: list[dict] = []
         missed: list[dict] = []
@@ -58,6 +62,8 @@ class Scheduler:
             if rule_time == hhmm:
                 due.append(rule)
             elif rule_time < hhmm:
+                if str(rule.get("id", "")) in skip:
+                    continue
                 key = (str(rule.get("id", "")), today)
                 if key not in self._reported_miss:
                     self._reported_miss.add(key)

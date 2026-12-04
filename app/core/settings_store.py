@@ -7,6 +7,7 @@
 保存用户在设置界面中调整的偏好。
 """
 
+import copy
 import re
 import sys
 from pathlib import Path
@@ -22,6 +23,10 @@ _DEFAULTS: dict = {
     "start_minimized": False,
     "voice_fab_enabled": True,
     "theme": "system",  # system / light / dark
+    "scene_style": "system",  # system / day / night: 3D home scene appearance
+    "scene_quality": "medium",  # low / medium / high: local 3D rendering cost
+    "scene_projection": "standard",  # standard orthographic / perspective
+    "weather_location": {},
     # 主题色（#rrggbb）；空串 = 默认米家绿。派生 hover/dim 与底色上的文字色
     # 由 ui/si_theme.set_accent 统一计算，这里只存用户选的那个值。
     "theme_accent": "",
@@ -39,6 +44,10 @@ _DEFAULTS: dict = {
     "check_update_enabled": True,  # 启动时自动检查 GitHub 新版本
     # 房间标签的自定义顺序（房间名列表）；未列出的房间按名称排在后面
     "room_order": [],
+    # Account hash -> stable home key -> local navigation preferences.
+    "home_navigation": {},
+    # Account hash -> stable home key -> device order and card size preferences.
+    "home_cards": {},
     # 启动后默认打开的标签名；空串表示「全屋」
     "default_tab": "",
     # did -> 卡片副标题要显示的属性名列表（最多两个）。键不存在表示用
@@ -55,17 +64,85 @@ _DEFAULTS: dict = {
 
 
 def _read_raw() -> dict:
-    raw = _json_store.read_json(_json_store.data_file(_FILENAME), dict(_DEFAULTS))
+    path = _json_store.data_file(_FILENAME)
+    raw = _json_store.read_json(path, copy.deepcopy(_DEFAULTS))
     if raw.get("version") != _VERSION:
-        return dict(_DEFAULTS)
-    # 补全缺失字段
+        _json_store.quarantine(path, f"不认识的版本 {raw.get('version')!r}")
+        return copy.deepcopy(_DEFAULTS)
+    # 补全缺失字段；默认值里有 dict/list，必须拷贝，否则调用方原地
+    # 修改会污染 _DEFAULTS，写盘失败后仍读到「未保存的新值」
     for k, v in _DEFAULTS.items():
-        raw.setdefault(k, v)
+        if k not in raw:
+            raw[k] = copy.deepcopy(v)
     return raw
 
 
 def _write_raw(raw: dict) -> None:
     _json_store.write_json(_json_store.data_file(_FILENAME), raw)
+
+
+def get_home_navigation(account: str, home: str) -> dict:
+    import copy
+    accounts = _read_raw().get("home_navigation", {})
+    homes = accounts.get(account, {}) if isinstance(accounts, dict) else {}
+    value = homes.get(home, {}) if isinstance(homes, dict) else {}
+    return copy.deepcopy(value) if isinstance(value, dict) else {}
+
+
+@_json_store.synchronized(_FILENAME)
+def set_home_navigation(account: str, home: str, value: dict) -> None:
+    import copy
+    if not re.fullmatch(r"[0-9a-f]{64}", account) or not home.startswith("home:"):
+        raise ValueError("请先同步家庭信息")
+    raw = _read_raw()
+    accounts = raw.get("home_navigation")
+    accounts = dict(accounts) if isinstance(accounts, dict) else {}
+    homes = accounts.get(account)
+    homes = dict(homes) if isinstance(homes, dict) else {}
+    homes[home] = copy.deepcopy(value)
+    accounts[account] = homes
+    raw["home_navigation"] = accounts
+    _write_raw(raw)
+
+
+def get_home_cards(account: str, home: str) -> dict:
+    import copy
+    accounts = _read_raw().get("home_cards", {})
+    homes = accounts.get(account, {}) if isinstance(accounts, dict) else {}
+    value = homes.get(home, {}) if isinstance(homes, dict) else {}
+    return copy.deepcopy(value) if isinstance(value, dict) else {}
+
+
+@_json_store.synchronized(_FILENAME)
+def set_home_cards(account: str, home: str, value: dict) -> None:
+    import copy
+    if not re.fullmatch(r"[0-9a-f]{64}", account) or not home.startswith("home:"):
+        raise ValueError("请先同步家庭信息")
+    raw = _read_raw()
+    accounts = raw.get("home_cards")
+    accounts = dict(accounts) if isinstance(accounts, dict) else {}
+    homes = accounts.get(account)
+    homes = dict(homes) if isinstance(homes, dict) else {}
+    homes[home] = copy.deepcopy(value)
+    accounts[account] = homes
+    raw["home_cards"] = accounts
+    _write_raw(raw)
+
+
+def get_weather_location() -> dict:
+    from app.core.weather import location_record
+    try:
+        return location_record(_read_raw().get("weather_location"))
+    except ValueError:
+        return {}
+
+
+@_json_store.synchronized(_FILENAME)
+def set_weather_location(value: dict) -> None:
+    from app.core.weather import location_record
+    raw = _read_raw()
+    raw["weather_location"] = location_record(value)
+    _write_raw(raw)
 
 
 # 托盘图标可选颜色与色值，system 表示跟随任务栏深浅。
@@ -98,6 +175,7 @@ def get_metrics_selection() -> dict[str, list[str]]:
     return result
 
 
+@_json_store.synchronized(_FILENAME)
 def set_metrics_selection(did: str, props: list[str]) -> None:
     """写入某台设备的副标题属性。
 
@@ -113,6 +191,7 @@ def set_metrics_selection(did: str, props: list[str]) -> None:
     _write_raw(raw)
 
 
+@_json_store.synchronized(_FILENAME)
 def clear_metrics_selection(did: str) -> None:
     """删掉这台设备的记录，回到默认温湿度。"""
     raw = _read_raw()
@@ -144,6 +223,7 @@ def get_tray_icon_color() -> str:
     return _normalize_tray_color(value) if isinstance(value, str) else "system"
 
 
+@_json_store.synchronized(_FILENAME)
 def set_tray_icon_color(value: str) -> None:
     """写入托盘图标颜色；不认识的值按 system 处理，避免存脏数据。"""
     raw = _read_raw()
@@ -158,6 +238,7 @@ def get_default_tab() -> str:
     return value if isinstance(value, str) else ""
 
 
+@_json_store.synchronized(_FILENAME)
 def set_default_tab(name: str) -> None:
     raw = _read_raw()
     raw["default_tab"] = str(name or "")
@@ -169,6 +250,7 @@ def get_minimize_to_tray() -> bool:
     return bool(_read_raw().get("minimize_to_tray", True))
 
 
+@_json_store.synchronized(_FILENAME)
 def set_minimize_to_tray(value: bool) -> None:
     raw = _read_raw()
     raw["minimize_to_tray"] = bool(value)
@@ -180,6 +262,7 @@ def get_start_minimized() -> bool:
     return bool(_read_raw().get("start_minimized", False))
 
 
+@_json_store.synchronized(_FILENAME)
 def set_start_minimized(value: bool) -> None:
     raw = _read_raw()
     raw["start_minimized"] = bool(value)
@@ -191,6 +274,7 @@ def get_voice_fab_enabled() -> bool:
     return bool(_read_raw().get("voice_fab_enabled", True))
 
 
+@_json_store.synchronized(_FILENAME)
 def set_voice_fab_enabled(value: bool) -> None:
     raw = _read_raw()
     raw["voice_fab_enabled"] = bool(value)
@@ -206,6 +290,7 @@ def get_default_speaker_did() -> str:
     return value if isinstance(value, str) else ""
 
 
+@_json_store.synchronized(_FILENAME)
 def set_default_speaker_did(value: str) -> None:
     raw = _read_raw()
     raw["default_speaker_did"] = value if isinstance(value, str) else ""
@@ -222,6 +307,7 @@ def get_tray_audio_speaker_did() -> str:
     return value if isinstance(value, str) else ""
 
 
+@_json_store.synchronized(_FILENAME)
 def set_tray_audio_speaker_did(value: str) -> None:
     raw = _read_raw()
     raw["tray_audio_speaker_did"] = value if isinstance(value, str) else ""
@@ -233,6 +319,7 @@ def get_hide_offline_devices() -> bool:
     return bool(_read_raw().get("hide_offline_devices", False))
 
 
+@_json_store.synchronized(_FILENAME)
 def set_hide_offline_devices(value: bool) -> None:
     raw = _read_raw()
     raw["hide_offline_devices"] = bool(value)
@@ -244,20 +331,37 @@ def get_hide_no_func_devices() -> bool:
     return bool(_read_raw().get("hide_no_func_devices", False))
 
 
+@_json_store.synchronized(_FILENAME)
 def set_hide_no_func_devices(value: bool) -> None:
     raw = _read_raw()
     raw["hide_no_func_devices"] = bool(value)
     _write_raw(raw)
 
 
-def get_device_order() -> list[str]:
-    """主页卡片的手动顺序（did 列表）；空表示按默认规则排序。"""
-    raw = _read_raw().get("device_order")
+def _clean_device_order(raw) -> list[str]:
     if not isinstance(raw, list):
         return []
     return [str(did) for did in raw if isinstance(did, str) and did]
 
 
+def get_device_order() -> list[str]:
+    """主页卡片的手动顺序（did 列表）；空表示按默认规则排序。"""
+    return _clean_device_order(_read_raw().get("device_order"))
+
+
+def get_device_list_view() -> tuple[bool, bool, list[str]]:
+    """「隐藏离线设备」「隐藏无功能设备」和手动顺序，一次读取取齐。
+
+    设备列表每次重算都要这三项。分三次读，每次都要 stat 一次文件、
+    深拷贝整份设置并补全默认值，而 QML 里好几处绑定都会触发重算。
+    """
+    raw = _read_raw()
+    return (bool(raw.get("hide_offline_devices", False)),
+            bool(raw.get("hide_no_func_devices", False)),
+            _clean_device_order(raw.get("device_order")))
+
+
+@_json_store.synchronized(_FILENAME)
 def set_device_order(dids: list[str]) -> None:
     raw = _read_raw()
     raw["device_order"] = [str(did) for did in dids]
@@ -272,6 +376,7 @@ def get_scene_order() -> list[str]:
     return [str(sid) for sid in raw if isinstance(sid, str) and sid]
 
 
+@_json_store.synchronized(_FILENAME)
 def set_scene_order(scene_ids: list[str]) -> None:
     raw = _read_raw()
     raw["scene_order"] = [str(sid) for sid in scene_ids]
@@ -286,9 +391,17 @@ def get_room_order() -> list[str]:
     return [str(name) for name in raw if isinstance(name, str) and name]
 
 
+@_json_store.synchronized(_FILENAME)
 def set_room_order(rooms: list[str]) -> None:
     raw = _read_raw()
     raw["room_order"] = [str(name) for name in rooms]
+    _write_raw(raw)
+
+
+@_json_store.synchronized(_FILENAME)
+def set_room_preferences(rooms: list[str], default_tab: str) -> None:
+    raw = _read_raw()
+    raw.update(room_order=[str(name) for name in rooms], default_tab=str(default_tab or ""))
     _write_raw(raw)
 
 
@@ -297,6 +410,7 @@ def get_show_scene_tab() -> bool:
     return bool(_read_raw().get("show_scene_tab", True))
 
 
+@_json_store.synchronized(_FILENAME)
 def set_show_scene_tab(value: bool) -> None:
     raw = _read_raw()
     raw["show_scene_tab"] = bool(value)
@@ -312,6 +426,7 @@ def get_tray_columns() -> int:
     return value if value in (1, 2) else 2
 
 
+@_json_store.synchronized(_FILENAME)
 def set_tray_columns(value: int) -> None:
     raw = _read_raw()
     raw["tray_columns"] = int(value) if int(value) in (1, 2) else 2
@@ -323,6 +438,7 @@ def get_check_update_enabled() -> bool:
     return bool(_read_raw().get("check_update_enabled", True))
 
 
+@_json_store.synchronized(_FILENAME)
 def set_check_update_enabled(value: bool) -> None:
     raw = _read_raw()
     raw["check_update_enabled"] = bool(value)
@@ -351,6 +467,7 @@ def get_ui_scale() -> float:
     return min(max(value, _UI_SCALE_MIN), _UI_SCALE_MAX) if value > 0 else _UI_SCALE_DEFAULT
 
 
+@_json_store.synchronized(_FILENAME)
 def set_ui_scale(value: float) -> None:
     raw = _read_raw()
     value = float(value)
@@ -365,9 +482,50 @@ def get_theme_mode() -> str:
     return value if value in ("system", "light", "dark") else "system"
 
 
+@_json_store.synchronized(_FILENAME)
 def set_theme_mode(value: str) -> None:
     raw = _read_raw()
     raw["theme"] = value if value in ("system", "light", "dark") else "system"
+    _write_raw(raw)
+
+
+def get_scene_style() -> str:
+    """3D 场景风格：system / day / night。"""
+    value = _read_raw().get("scene_style")
+    return value if value in ("system", "day", "night") else "system"
+
+
+@_json_store.synchronized(_FILENAME)
+def set_scene_style(value: str) -> None:
+    raw = _read_raw()
+    raw["scene_style"] = value if value in ("system", "day", "night") else "system"
+    _write_raw(raw)
+
+
+def get_scene_quality() -> str:
+    """3D 场景画质：low / medium / high。"""
+    value = _read_raw().get("scene_quality")
+    return value if value in ("low", "medium", "high") else "medium"
+
+
+@_json_store.synchronized(_FILENAME)
+def set_scene_quality(value: str) -> None:
+    raw = _read_raw()
+    raw["scene_quality"] = value if value in ("low", "medium", "high") else "medium"
+    _write_raw(raw)
+
+
+def get_scene_projection() -> str:
+    """3D 相机投影：standard / perspective。"""
+    value = _read_raw().get("scene_projection")
+    return value if value in ("standard", "perspective") else "standard"
+
+
+@_json_store.synchronized(_FILENAME)
+def set_scene_projection(value: str) -> None:
+    raw = _read_raw()
+    raw["scene_projection"] = (
+        value if value in ("standard", "perspective") else "standard")
     _write_raw(raw)
 
 
@@ -381,6 +539,7 @@ def get_theme_accent() -> str:
     return value if len(value) == 7 and value.startswith("#") else ""
 
 
+@_json_store.synchronized(_FILENAME)
 def set_theme_accent(value: str) -> None:
     raw = _read_raw()
     text = (value or "").strip().lower()
@@ -453,6 +612,7 @@ def _command_target(value: str) -> Path | None:
     return Path(bare) if bare else None
 
 
+@_json_store.synchronized(_FILENAME)
 def set_autostart(value: bool) -> None:
     """开启自启动仅在构建版受支持；关闭（清理残留）任何形态都允许。"""
     if sys.platform != "win32":

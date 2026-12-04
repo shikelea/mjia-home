@@ -1,0 +1,11 @@
+include LICENSE README.md pyproject.toml MANIFEST.in
+include run.py start.bat build.ps1 build_msvc.bat
+include build_portable.ps1 build_portable.bat
+include .github/workflows/quality.yml
+recursive-include requirements *.lock
+recursive-include tools *.py *.ps1
+include tools/portable.spec
+recursive-include tests *.py
+exclude tests/_tmp_*.py
+recursive-include docs *.md *.png
+global-exclude *.py[cod]

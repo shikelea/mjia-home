@@ -102,7 +102,7 @@ class LoginDialog(OverlayDialog):
 
         title_col = QVBoxLayout()
         title_col.setSpacing(2)
-        self._brand = QLabel("米家 - Windows")
+        self._brand = QLabel("mjia-home")
         self._brand.setFont(QFont("Microsoft YaHei UI", 13, QFont.Weight.DemiBold))
         title_col.addWidget(self._brand)
         self._subtitle = QLabel("扫码登录")

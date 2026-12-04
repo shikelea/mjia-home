@@ -8,6 +8,7 @@
 __version__ = "0.5.0"
 
 import logging
+from logging.handlers import RotatingFileHandler
 import sys
 from pathlib import Path
 
@@ -31,8 +32,11 @@ def setup_logging(level: int = logging.INFO) -> Path | None:
         if getattr(handler, "_mihome_file", False):
             return path
     try:
-        handler = logging.FileHandler(path, encoding="utf-8")
-    except OSError:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        handler = RotatingFileHandler(path, encoding="utf-8", maxBytes=5 * 1024 * 1024,
+                                      backupCount=3)
+    except OSError as exc:
+        root.error("无法创建日志文件 %s: %s", path, exc)
         return None
     handler._mihome_file = True  # type: ignore[attr-defined]
     handler.setFormatter(logging.Formatter(
@@ -44,10 +48,10 @@ def setup_logging(level: int = logging.INFO) -> Path | None:
 
 
 def is_packaged() -> bool:
-    """是否运行于构建产物（Nuitka standalone/onefile）。
+    """是否运行于构建产物（PyInstaller 或历史 Nuitka 构建）。
 
-    不能用 sys.frozen——那是 PyInstaller 的约定，Nuitka standalone
-    不设置它；Nuitka 的官方标记是主模块上的 __compiled__ 属性。
+    PyInstaller 使用 sys.frozen；Nuitka standalone 的标记是主模块
+    上的 __compiled__ 属性，两者都保留以兼容已有产物。
     """
     if getattr(sys, "frozen", False):
         return True
@@ -78,12 +82,15 @@ def trim_working_set() -> None:
 
 
 def resource_path(relative: str) -> Path:
-    """定位打包资源文件，兼容开发环境与 Nuitka standalone/onefile。
+    """定位资源，兼容源码、PyInstaller _internal 与历史 Nuitka 目录。
 
     调用方一律使用相对于项目根的路径，如 ``app/ui/icon.png``。
-    Nuitka 打包后数据文件位于 exe 同级目录（onefile 解压根），
-    开发环境则位于本文件向上两级的仓库根。
+    PyInstaller 优先使用内部资源，避免旁边同名目录覆盖打包内容。
+    历史 Nuitka 数据位于 exe 同级目录；源码资源位于仓库根。
     """
+    bundle_dir = getattr(sys, "_MEIPASS", None)
+    if getattr(sys, "frozen", False) and bundle_dir:
+        return Path(bundle_dir) / relative
     exe_dir = Path(sys.executable).resolve().parent
     candidate = exe_dir / relative
     if candidate.exists():

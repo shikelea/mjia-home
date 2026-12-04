@@ -5,17 +5,19 @@
 
 检查走独立后台线程而非 JobExecutor 串行队列：这是与米家无关的第三方
 请求，混进设备任务队列会让弱网下最长十几秒的超时连带阻塞设备加载与
-用户操作。结果经信号发回主线程，界面线程永不受网络等待影响。
+用户操作。后台线程只把结果放进 Python 队列，从不碰 Qt 对象；主线程的
+定时器取出结果再发信号，界面线程永不受网络等待影响。
 """
 
+import queue
 import re
 import threading
 from dataclasses import dataclass
 
 import requests
-from PySide6.QtCore import QObject, Signal
+from PySide6.QtCore import QObject, QTimer, Signal
 
-_REPO = "huanyuejue/MiHome-Windows"
+_REPO = "shikelea/mjia-home"
 LATEST_API = f"https://api.github.com/repos/{_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{_REPO}/releases/latest"
 
@@ -39,7 +41,7 @@ def fetch_latest_release() -> ReleaseInfo:
         LATEST_API,
         timeout=(5, 8),
         headers={
-            "User-Agent": f"MiHome-Windows/{__version__}",
+            "User-Agent": f"mjia-home/{__version__}",
             "Accept": "application/vnd.github+json",
         },
     )
@@ -79,20 +81,49 @@ def is_newer(latest: str, current: str) -> bool:
 
 
 class UpdateChecker(QObject):
-    """后台线程查一次最新版本；check_finished 回主线程（info, error）。"""
+    """后台线程查一次最新版本；check_finished 回主线程（info, error）。
+
+    请求最长约 13 秒。关于页关闭或程序退出时请求可能还在途，此时检查器
+    已随父对象销毁：后台线程若直接对它 emit 会访问已释放的 C++ 对象。
+    所以线程只写队列，由检查器自己（主线程）的定时器取结果，检查器
+    销毁后定时器随之停止，迟到的结果被丢弃。
+    """
 
     check_finished = Signal(object, object)
+    _POLL_MS = 100
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, fetch=None):
         super().__init__(parent)
+        self._fetch = fetch or fetch_latest_release
+        self._results: queue.SimpleQueue = queue.SimpleQueue()
+        self._inflight = 0
+        self._poll = QTimer(self)
+        self._poll.setInterval(self._POLL_MS)
+        self._poll.timeout.connect(self._deliver)
 
     def check(self) -> None:
-        threading.Thread(target=self._run, daemon=True).start()
+        # 闭包只捕获队列和请求函数，不捕获 self
+        results, fetch = self._results, self._fetch
 
-    def _run(self) -> None:
-        try:
-            info = fetch_latest_release()
-        except Exception as exc:  # 网络异常全部转回调，绝不打崩进程
-            self.check_finished.emit(None, exc)
-        else:
-            self.check_finished.emit(info, None)
+        def run() -> None:
+            try:
+                info = fetch()
+            except Exception as exc:  # 网络异常全部转回调，绝不打崩进程
+                results.put((None, exc))
+            else:
+                results.put((info, None))
+
+        self._inflight += 1
+        threading.Thread(target=run, name="mihome-update-check", daemon=True).start()
+        self._poll.start()
+
+    def _deliver(self) -> None:
+        while True:
+            try:
+                info, error = self._results.get_nowait()
+            except queue.Empty:
+                return
+            self._inflight = max(0, self._inflight - 1)
+            if not self._inflight:
+                self._poll.stop()
+            self.check_finished.emit(info, error)

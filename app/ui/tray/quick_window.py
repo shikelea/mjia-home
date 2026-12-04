@@ -37,6 +37,7 @@ from app.core.service import MijiaService
 from app.ui.power_button import PowerButton
 from app.ui.si_theme import SiColors
 from app.ui.toast import Toast
+from app.ui.persistence import persist
 from app.ui.tray.audio_bar import _TrayAudioBar
 from app.ui.typewriter import TypewriterPlaceholder
 
@@ -47,11 +48,18 @@ class TrayQuickWindow(QDialog):
     manage_requested = Signal()
     open_device_requested = Signal(str)  # did
     open_main_requested = Signal()
+    # 托盘里点了开关：乐观值、成功值、失败回滚值都回传主窗口。
+    # 托盘只有一份 _known_power 副本，主窗口每轮轮询都会用自己的值
+    # 覆盖它；不回传的话，主窗口的旧值几秒后就把托盘按钮改回去，
+    # 下一次点击按旧值取反，同一个命令被重复下发
+    power_changed = Signal(str, object)  # (did, bool)
 
-    def __init__(self, service: MijiaService, jobs: JobExecutor, parent=None):
+    def __init__(self, service: MijiaService, jobs: JobExecutor, parent=None, *, commands=None):
         super().__init__(parent)
         self._service = service
         self._jobs = jobs
+        from app.core.commands import DeviceCommandCoordinator
+        self._commands = commands or DeviceCommandCoordinator()
         self._devices: list[DeviceInfo] = []
         self._known_power: dict[str, bool | None] = {}
         self._metrics: dict[str, str | None] = {}
@@ -196,8 +204,7 @@ class TrayQuickWindow(QDialog):
         lay.addWidget(self._voice_frame)
 
         # 音箱音频控制栏：不放在设备卡片内，顶部单独界面
-        self._audio_bar = _TrayAudioBar(service, jobs, self)
-        self._audio_bar.speaker_changed.connect(self._on_audio_speaker_changed)
+        self._audio_bar = _TrayAudioBar(service, jobs, self, commands=self._commands)
 
         self._outer_lay = QVBoxLayout(self)
         self._outer_lay.setContentsMargins(0, 0, 0, 0)
@@ -238,6 +245,10 @@ class TrayQuickWindow(QDialog):
         """显式呼出状态（Tool 窗口失焦时 isVisible 会误报 False）。"""
         return self._tray_visible
 
+    def tracked_dids(self) -> list[str]:
+        """托盘里的设备 did（不含场景），供主窗口纳入开关轮询。"""
+        return list(self._tray_dids)
+
     def _open_main(self) -> None:
         self.hide_animated()
         self.open_main_requested.emit()
@@ -252,8 +263,10 @@ class TrayQuickWindow(QDialog):
         self._cols_btn.setToolTip(tip)
 
     def _toggle_columns(self) -> None:
-        self._columns = 1 if self._columns == 2 else 2
-        settings_store.set_tray_columns(self._columns)
+        columns = 1 if self._columns == 2 else 2
+        if not persist(self, settings_store.set_tray_columns, columns):
+            return
+        self._columns = columns
         self._refresh_cols_btn()
         self._rebuild()
 
@@ -315,44 +328,9 @@ class TrayQuickWindow(QDialog):
                     return d
         return next((d for d in self._devices if is_speaker(d) and d.online), None)
 
-    def _pick_audio_speaker(self) -> DeviceInfo | None:
-        """音响栏控制的目标音箱，与语音指令的音箱**互不影响**。
-
-        优先级：音响栏自己选过的那台（在线时）→ 语音默认音箱 → 第一台在线。
-        所选音箱离线时只在本次回退、不改写偏好，重新上线后自动回到它。
-        """
-        online = [d for d in self._devices if is_speaker(d) and d.online]
-        if not online:
-            return None
-        pref = settings_store.get_tray_audio_speaker_did()
-        for d in online:
-            if pref and d.did == pref:
-                return d
-        voice = self._pick_speaker()
-        return voice if voice is not None else online[0]
-
     def _update_audio_bar(self) -> None:
-        # 有在线小爱音箱时显示音频控制栏；无则隐藏
-        speakers = [d for d in self._devices if is_speaker(d) and d.online]
-        if speakers:
-            # 下拉只列在线音箱：与能控制的范围一致，避免选了也点不动
-            self._audio_bar.set_speakers(speakers)
-            speaker = self._pick_audio_speaker()
-            self._audio_bar.set_speaker(speaker.did if speaker else None)
-        else:
-            self._audio_bar.set_speaker(None)
+        self._audio_bar.set_devices(self._devices)
         self._sync_tray_height()
-
-    def _on_audio_speaker_changed(self, did: str) -> None:
-        """用户在音响栏下拉里换了音箱：只记音响栏自己的偏好。
-
-        不能写 `default_speaker_did`——那是语音指令发往哪台的设置，
-        两者是两件事（屋里放歌的音箱未必是想对话的那台）。
-        """
-        if not did:
-            return
-        settings_store.set_tray_audio_speaker_did(did)
-        self._update_audio_bar()
 
     def _sync_tray_height(self) -> None:
         # 确定性计算窗口高度，不依赖 adjustSize（隐藏态会漏算语音条/音频栏）：
@@ -390,13 +368,12 @@ class TrayQuickWindow(QDialog):
         speaker = self._pick_speaker()
         if speaker is None:
             return
-        # 设置的默认音箱不在线/不在列表 → 已回退：提示里说明，并把
-        # 设置回退为「自动」（否则偏好一直指向离线设备，每次都要回退）
+        # 设置的默认音箱不在线/不在列表 → 已回退：只在提示里说明，不改偏好。
+        # 首选音箱只是暂时离线，清掉它会让用户的选择永久丢失
         pref = settings_store.get_default_speaker_did()
         fallback_note = ""
         if pref and pref != speaker.did:
             fallback_note = f"（首选音箱离线，已由「{speaker.name}」代答）"
-            settings_store.set_default_speaker_did("")
         self._voice_edit.clear()
         self._jobs.submit(
             lambda: self._service.run_action(speaker.did, "execute-text-directive", [text]),
@@ -487,9 +464,12 @@ class TrayQuickWindow(QDialog):
     def refresh_power(self, dids: list[str]) -> None:
         if not dids:
             return
+        snapshot = {did: self._commands.revision(did) for did in dids}
         self._jobs.submit(
             lambda: self._service.power_states(dids),
-            on_success=self._apply_power,
+            on_success=lambda states: self._apply_power({
+                did: state for did, state in states.items()
+                if snapshot.get(did) == self._commands.revision(did)}),
             on_error=lambda _: None,
         )
 
@@ -671,9 +651,11 @@ class TrayQuickWindow(QDialog):
                 # 已知状态直接写反值（省一次读往返）+ 立刻翻转按钮，
                 # 失败在回调里回滚：点击不再有"点了没反应"的空窗
                 target = not bool(self._known_power.get(d))
+                self._commands.advance(d)
                 self._known_power[d] = target
                 b.set_state(target)
                 b.set_busy(True)
+                self.power_changed.emit(d, target)
                 self._jobs.submit(
                     lambda: (self._service.set_power_state(d, target), target)[1],
                     on_success=lambda ns, dd=d, bb=b: self._on_toggle_done(dd, ns, bb),
@@ -691,18 +673,28 @@ class TrayQuickWindow(QDialog):
         return row
 
     def _on_toggle_done(self, did: str, ns: bool, btn) -> None:
+        import shiboken6
+        self._commands.advance(did)
         self._known_power[did] = ns
-        btn.set_state(ns)
-        btn.set_busy(False)
+        if shiboken6.isValid(btn):
+            btn.set_state(ns)
+            btn.set_busy(False)
+        # 主题切换会重建托盘窗口，旧窗口在途的结果不再回传，
+        # 主窗口下一轮轮询会补正
+        if shiboken6.isValid(self):
+            self.power_changed.emit(did, ns)
 
     def _on_toggle_failed(self, did: str, revert_to: bool, btn) -> None:
         """写入失败：回滚乐观翻转的按钮，不留假状态。"""
         import shiboken6
 
+        self._commands.advance(did)
         self._known_power[did] = revert_to
         if shiboken6.isValid(btn):
             btn.set_state(revert_to)
             btn.set_busy(False)
+        if shiboken6.isValid(self):
+            self.power_changed.emit(did, revert_to)
 
     # ---------- 场景行 ----------
 

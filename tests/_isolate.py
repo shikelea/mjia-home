@@ -16,5 +16,7 @@ def isolate() -> str:
     """把数据目录指向临时目录并返回路径；进程退出时清理。"""
     path = tempfile.mkdtemp(prefix="mihome-test-")
     os.environ["MIHOME_DATA_DIR"] = path
+    os.environ["MIHOME_AUTH_PATH"] = os.path.join(path, "auth.json")
+    os.environ["MIHOME_OFFLINE"] = "1"
     atexit.register(shutil.rmtree, path, True)
     return path

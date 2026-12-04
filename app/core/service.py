@@ -19,13 +19,17 @@ import json
 import logging
 import re
 import threading
+import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+import requests
+
 import mijiaAPI as _mijia_api_pkg
 from mijiaAPI import (
-    DeviceNotFoundError,
+    APIError,
     GetDeviceInfoError,
     get_device_info,
     mijiaAPI,
@@ -34,8 +38,11 @@ from mijiaAPI import (
 from mijiaAPI.devices import DevAction, DevProp
 from mijiaAPI.miutils import generate_enc_params, gen_nonce, get_signed_nonce
 
-from . import icon_store, name_store, spec_zh
+from . import icon_store, spec_zh
+from .external_resources import ExternalResourceClient
+from .climate_cloud import PAGE_SIZE, decode_records, history_sources, record_time
 from .models import ActionInfo, DeviceDetail, DeviceInfo, PropInfo, SceneInfo
+from .room_bindings import account_scope, make_catalog
 from .net_guard import install_default_timeout
 
 # 上游多处 HTTP 调用没有 timeout（登录取二维码、刷新 token、设备列表），
@@ -62,13 +69,29 @@ class ServiceError(Exception):
     """携带用户可直接阅读的中文信息，界面层直接展示 message 即可。"""
 
 
+_NO_SPEC_MESSAGE = ("该设备无公开的功能规格（常见于仅蓝牙连接的产品），"
+                    "无法提供控制面板")
+
+
+# 上游生成的 UA 形如 ``…-<40 位标识>-<国家码>-<32 位>-<32 位>-SmartHome-…``，
+# 国家码取自 locale 的下划线后半段
+_UA_COUNTRY = re.compile(
+    r"^(?P<head>.*?-[0-9A-F]{40})-(?P<country>[^-|]+)-(?P<tail>[0-9A-F]{32}-.*)$")
+
+
 def _normalize_api_locale(api) -> None:
-    """把系统 locale 规范成上游认识的语言标记。
+    """把系统 locale 规范成上游认识的语言标记，并同步到已建立的会话。
 
     Windows 的 locale.getlocale() 返回 "Chinese (Simplified)_China"
-    这类显示名，上游只校验是否含下划线就拼进 User-Agent，服务端
-    认不出语言，设备列表的 name 会退回英文商品名。这里统一映射成
-    标准的 zh_CN / en_US，并清掉按旧值缓存的 UA 让它重建。
+    这类显示名，上游只校验是否含下划线就拼进 User-Agent 和会话
+    Cookie，服务端认不出语言，设备列表的 name 会退回英文商品名。
+    这里统一映射成标准的 zh_CN / en_US / zh_TW，然后：
+
+    - UA 只替换国家码一段，随机标识保持不变。每次启动重新随机会让
+      设备指纹反复变化，下次刷新 token 时还会落盘，可能触发风控；
+    - 上游构造时如果已经读到凭据，会话请求头已按旧值拼好，这里原地
+      改写 User-Agent 和 Cookie 里的 countryCode / locale；
+    - 认不出格式的 UA 原样保留，不去猜。
     """
     raw = str(getattr(api, "locale", "") or "").strip()
     lowered = raw.lower()
@@ -84,15 +107,47 @@ def _normalize_api_locale(api) -> None:
     else:
         normalized = "zh_CN"
     api.locale = normalized
-    # 不比较新旧值：历史会话可能把错误语言拼进 UA 并留在认证文件里，
-    # 每次启动都重建一次请求头，才能保证服务端拿到正确语言。
-    # 注意必须立刻读一次 user_agent 让它重新生成：available 会检查
-    # auth_data 里有没有 ua 字段，pop 掉不补会被判成未登录。
+    country = normalized.split("_", 1)[1]
+    url = getattr(api, "service_login_url", None)
+    if isinstance(url, str):
+        api.service_login_url = re.sub(r"_locale=[^&]*", lambda _m: f"_locale={normalized}", url)
+    auth = getattr(api, "auth_data", None)
+    if not isinstance(auth, dict):
+        return
     try:
-        api.auth_data.pop("ua", None)
-        _ = api.user_agent
+        ua = auth.get("ua")
+        if isinstance(ua, str) and ua:
+            match = _UA_COUNTRY.match(ua)
+            if match and match["country"] != country:
+                auth["ua"] = f"{match['head']}-{country}-{match['tail']}"
+        else:
+            # available 和 login_status 都要求 auth_data 里有 ua 字段；
+            # 缺了就按规范化后的 locale 生成一个
+            _ = api.user_agent
     except Exception:
-        pass
+        logger.debug("规范化 UA 失败，沿用上游的值", exc_info=True)
+    _sync_session_locale(api, normalized, country)
+
+
+def _sync_session_locale(api, locale_tag: str, country: str) -> None:
+    """把规范化后的 UA 和语言写进上游构造时已建好的会话请求头。"""
+    headers = getattr(getattr(api, "session", None), "headers", None)
+    if headers is None:
+        return  # 未登录：会话在扫码成功后才建立，届时上游已按新值拼装
+    try:
+        ua = api.auth_data.get("ua")
+        if isinstance(ua, str) and ua:
+            headers["User-Agent"] = ua
+        cookie = headers.get("Cookie")
+        if isinstance(cookie, str):
+            # 以分号或开头为界，避免把 uLocale= 之类的字段一起改掉
+            cookie = re.sub(r"(^|;)(\s*)countryCode=[^;]*",
+                            lambda m: f"{m[1]}{m[2]}countryCode={country}", cookie)
+            cookie = re.sub(r"(^|;)(\s*)locale=[^;]*",
+                            lambda m: f"{m[1]}{m[2]}locale={locale_tag}", cookie)
+            headers["Cookie"] = cookie
+    except Exception:
+        logger.debug("同步会话请求头的语言失败", exc_info=True)
 
 
 def _wrap_error(exc: Exception, context: str) -> ServiceError:
@@ -112,14 +167,21 @@ def _serialized(method):
             # 反序列化构造），这里补一把，保证装饰器永远可用
             lock = threading.RLock()
             self._lock = lock
+        started = time.monotonic()
         with lock:
-            return method(self, *args, **kwargs)
+            acquired = time.monotonic()
+            try:
+                return method(self, *args, **kwargs)
+            finally:
+                logger.debug("服务 %s lock=%.1fms run=%.1fms", method.__name__,
+                             (acquired - started) * 1000,
+                             (time.monotonic() - acquired) * 1000)
 
     return wrapper
 
 
 class MijiaService:
-    def __init__(self):
+    def __init__(self, *, auth_path: str | Path | None = None):
         # 服务实例被多个后台队列共享（控制队列与网络队列各一个线程），
         # 内部的 mijiaAPI 客户端与各类缓存都不是线程安全的：requests 的
         # 连接池与 SSL 上下文并发使用会导致 C 层访问越界，表现为进程
@@ -130,6 +192,11 @@ class MijiaService:
         self._lock = threading.RLock()
         # 认证文件沿用上游默认位置 ~/.config/mijia-api/auth.json，
         # 这样 CLI 里扫过的码在 GUI 直接生效，反之亦然
+        self._auth_path = auth_path or os.environ.get("MIHOME_AUTH_PATH")
+        if self._auth_path and Path(self._auth_path).is_dir():
+            self._auth_path = Path(self._auth_path) / "auth.json"
+        # 家庭 ID -> 家庭所属用户 uid，替上游 _get_home_owner 记住家庭列表
+        self._home_owners: dict[str, int] = {}
         self._api = self._init_api()
         self._device_cache: dict[str, mijiaDevice] = {}
         # did -> (model, spec_type, name) 索引，批量读状态与共享设备组装时
@@ -137,37 +204,99 @@ class MijiaService:
         self._device_index: dict[str, tuple[str, str, str]] = {}
         # spec_type -> spec 内存缓存，轮询命中后不再读文件/打网络
         self._spec_cache: dict[str, dict | None] = {}
+        self._spec_retry_after: dict[str, float] = {}
+        self._spec_fetch_locks: dict[str, threading.RLock] = {}
+        self._spec_guard = threading.RLock()
         # 产品页中文名缓存：model -> 中文名或 None（已确认无中文名，不再重查）。
         # 成功解析的名字从磁盘恢复，跨会话复用；失败项只在本会话记忆
-        self._product_page_names: dict[str, str | None] = dict(name_store.load())
+        self._resources = ExternalResourceClient()
         # model -> 图标 URL 或 None（拉取失败，会话内不再重试）；
         # 启动即从磁盘加载，此后只增不删（见 icon_store）
         self._icon_cache: dict[str, str | None] = icon_store.load_urls()
-        # 家庭名 -> 家庭 ID 映射，场景列表按家庭过滤用；懒加载缓存
-        self._home_ids: dict[str, str] | None = None
+        # 家庭 ID -> 显示名，保留同名家庭；随设备列表刷新，场景查询可懒加载
+        self._home_names: dict[str, str] | None = None
+        self._room_catalog: dict = {"account": "", "rooms": []}
 
     def _init_api(self) -> mijiaAPI:
-        """构造上游客户端；认证文件损坏时隔离坏文件并降级为未登录。
+        """构造上游客户端；认证文件不可用时降级为未登录，绝不让构造失败。
 
         上游构造函数同步读取并解析 auth.json 且写入非原子，进程被杀
         可能留下半截文件；不在这里接住，异常会穿透到 QApplication
         之前，用户只会看到进程无声退出。
+
+        两类失败分开处理：
+        - 内容损坏（解析失败、字段缺失）：隔离为 auth.json.corrupt，需重新扫码；
+        - 读不了（权限不足、被其它程序占用）：凭据可能完好，原样保留，
+          本次按未登录启动，问题排除后下次启动即可恢复。
         """
+        auth_path = (Path(self._auth_path) if self._auth_path
+                     else Path.home() / ".config" / "mijia-api" / "auth.json")
         try:
-            api = mijiaAPI()
-            _normalize_api_locale(api)
-            return api
-        except (json.JSONDecodeError, KeyError, TypeError, OSError) as exc:
-            auth_path = Path.home() / ".config" / "mijia-api" / "auth.json"
+            api = mijiaAPI(self._auth_path)
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
             try:
                 auth_path.replace(auth_path.with_name("auth.json.corrupt"))
+                logger.warning("认证文件损坏已隔离为 auth.json.corrupt，请重新扫码登录: %s", exc)
             except OSError:
-                pass
-            logger.warning("认证文件损坏已隔离为 auth.json.corrupt，请重新扫码登录: %s", exc)
-            # 文件已移除，上游按「无认证文件」处理，available 恒为 False
-            api = mijiaAPI()
-            _normalize_api_locale(api)
-            return api
+                logger.warning("认证文件损坏且隔离失败，本次按未登录启动: %s", exc,
+                               exc_info=True)
+            api = self._unauthenticated_api(auth_path)
+        except OSError as exc:
+            logger.warning("认证文件暂时无法读取，凭据保留不动，本次按未登录启动: %s", exc)
+            api = self._unauthenticated_api(auth_path)
+        _normalize_api_locale(api)
+        self._install_home_owner_cache(api)
+        return api
+
+    def _install_home_owner_cache(self, api) -> None:
+        """让上游查家庭所属 uid 时用缓存，而不是每次重拉家庭列表。
+
+        上游 ``_get_home_owner`` 每次调用都完整拉一遍家庭列表：设备列表
+        每个家庭每一页一次、场景列表每个家庭一次、每次执行场景再一次。
+        带缓存启动时两个家庭约 24 次请求里有 14 次是家庭列表。家庭的
+        所属 uid 不会变，列表在 list_devices 等处本来就要拉，顺手记下即可。
+        上游改名或去掉这个方法时什么都不做，保持上游行为。
+        """
+        if not callable(getattr(type(api), "_get_home_owner", None)):
+            return
+        api._get_home_owner = lambda home_id: self._home_owner(api, home_id)
+
+    def _home_owner(self, api, home_id) -> int:
+        owner = self._home_owners.get(str(home_id))
+        if owner is None:
+            # 新家庭或缓存还没建：与上游一样拉一次家庭列表
+            self._remember_home_owners(api.get_homes_list())
+            owner = self._home_owners.get(str(home_id))
+        if owner is None:
+            raise APIError(-1, f"未找到 home_id={home_id} 的家庭信息")
+        return owner
+
+    def _remember_home_owners(self, homes) -> None:
+        # 每次拿到完整家庭列表都整体替换，已删除的家庭随之失效
+        owners: dict[str, int] = {}
+        for home in homes or []:
+            if not isinstance(home, dict) or home.get("id") is None:
+                continue
+            try:
+                owners[str(home["id"])] = int(home["uid"])
+            except (KeyError, TypeError, ValueError):
+                continue
+        self._home_owners = owners
+
+    @staticmethod
+    def _unauthenticated_api(auth_path: Path) -> mijiaAPI:
+        """构造一个不读取认证文件的上游客户端，扫码后仍写回原路径。
+
+        上游构造函数只要目标文件存在就会去读；文件读不了或隔离失败时，
+        再用原路径构造只会再次抛出同一个异常。这里先指向一个不存在的
+        临时路径完成构造，再把保存位置改回真实路径。
+        """
+        import tempfile
+
+        with tempfile.TemporaryDirectory(prefix="mihome-auth-") as empty:
+            api = mijiaAPI(str(Path(empty) / "auth.json"))
+        api.auth_data_path = auth_path
+        return api
 
     @staticmethod
     def api_version() -> str:
@@ -182,10 +311,27 @@ class MijiaService:
 
     @_serialized
     def login_status(self) -> bool:
-        try:
-            return self._api.available
-        except Exception:
+        """凭据是否可用。断网不算未登录。
+
+        上游 `available` 吞掉所有异常，网络不通与凭据失效都返回 False；
+        开机自启时网络常常还没就绪，照此判断就会把已登录的用户赶去扫码。
+        这里按同样的条件自行校验：凭据字段不全 → 未登录；服务端拒绝 →
+        未登录；连不上或超时 → 按已登录继续，由后续加载失败给出重试入口。
+        """
+        api = self._api
+        auth = getattr(api, "auth_data", None)
+        required = ("ua", "ssecurity", "userId", "cUserId", "serviceToken")
+        if not isinstance(auth, dict) or any(key not in auth for key in required):
             return False
+        try:
+            api.check_new_msg(refresh_token=False)
+        except (requests.ConnectionError, requests.Timeout) as exc:
+            logger.warning("登录检查时网络不可用，凭据保留，按已登录继续: %s", exc)
+            return True
+        except Exception as exc:
+            logger.info("登录凭据校验未通过: %s", exc)
+            return False
+        return True
 
     @_serialized
     def qr_login_begin(self) -> dict | None:
@@ -223,20 +369,33 @@ class MijiaService:
         """
         try:
             homes = self._api.get_homes_list()
+            self._remember_home_owners(homes)
             devices = self._api.get_devices_list() + self._api.get_shared_devices_list()
         except Exception as exc:
             raise _wrap_error(exc, "获取设备列表失败") from exc
 
-        location: dict[str, tuple[str, str]] = {}
+        self._home_names = self._names_by_home_id(homes)
+        self._room_catalog = make_catalog(
+            account_scope(getattr(self._api, "auth_data", {}).get("userId")), homes)
+        user_id = str(getattr(self._api, "auth_data", {}).get("userId") or "").strip()
+        # Expose only a masked label with the live catalogue. Neither raw IDs
+        # nor authentication dictionaries cross into the presentation layer.
+        self._room_catalog["profile"] = {
+            "accountLabel": "小米账号 · " + ("****" + user_id[-4:] if len(user_id) > 4 else "****")
+        } if user_id else {}
+        location: dict[str, tuple[str, str, str, str]] = {}
         for home in homes:
             for room in home.get("roomlist", []):
                 for did in room.get("dids", []) or []:
-                    location[str(did)] = (home["name"], room["name"])
+                    location[str(did)] = (home.get("name", "未知"), room.get("name", "未知"),
+                                          str(home.get("id") or home.get("home_id") or ""),
+                                          str(room.get("id") or room.get("room_id") or ""))
 
         result = []
         for d in devices:
             did = str(d["did"])
-            home_name, room_name = location.get(did, ("未知", "未知"))
+            self._device_index[did] = (d.get("model", ""), d.get("spec_type") or "", d.get("name", ""))
+            home_name, room_name, home_id, room_id = location.get(did, ("未知", "未知", "", ""))
             result.append(DeviceInfo(
                 did=did,
                 name=d.get("name", did),
@@ -246,8 +405,15 @@ class MijiaService:
                 online=bool(d.get("isOnline", False)),
                 # 云端对无公开规格的设备（手表、第三方牙刷等）不下发该字段
                 spec_type=d.get("spec_type") or "",
+                cloud_name=d.get("name", did), home_id=home_id, room_id=room_id,
             ))
         return sorted(result, key=lambda x: (x.home_name, x.room_name, x.name))
+
+    @_serialized
+    def device_snapshot(self) -> tuple[list[DeviceInfo], dict]:
+        """Read devices and their account/room catalog under one session lock."""
+        devices = self.list_devices()
+        return devices, self._room_catalog
 
     # ---------- 设备控制 ----------
 
@@ -276,7 +442,8 @@ class MijiaService:
             for a in dev.action_list.values()
         ]
         return DeviceDetail(did=dev.did, name=dev.name, model=dev.model,
-                            props=props, actions=actions)
+                            props=props, actions=actions,
+                            spec_type=self._device_index.get(did, ("", "", ""))[1])
 
     @_serialized
     def read_prop(self, did: str, name: str):
@@ -321,6 +488,47 @@ class MijiaService:
         return result
 
     @_serialized
+    def climate_history_page(self, did: str, metric: str, start: int, end: int,
+                             source: int = 0) -> dict:
+        """Read one SDS page using the existing authenticated session.
+
+        Official plugin SDK: service/smarthome.js, getDeviceData. A MIoT key
+        is siid.piid; legacy Bluetooth records use decimal BLE object IDs.
+        The caller releases the service lock between pages so controls can
+        take priority. This method never changes device or cloud data.
+        """
+        if metric not in ("temperature", "humidity") or not 0 <= source <= 2:
+            raise ServiceError("无效的历史查询参数")
+        if not 0 <= start < end or end - start > 31 * 86400:
+            raise ServiceError("历史查询范围应在 31 天以内")
+        dev = self._get_device(did)
+        prop = dev.prop_list.get(metric)
+        if prop is None and metric == "humidity":
+            prop = dev.prop_list.get("relative-humidity")
+        sources = history_sources(did, metric, prop.method if prop is not None else {})
+        if source >= len(sources):
+            return {"samples": [], "nextEnd": None, "nextSource": None}
+        kind, key, codec = sources[source]
+        try:
+            records = self._api._request("/user/get_user_device_data", {
+                "did": str(dev.did), "type": kind, "key": key,
+                "time_start": int(start), "time_end": int(end),
+                "limit": PAGE_SIZE, "group": "raw"})
+        except Exception as exc:
+            raise ServiceError("读取云端历史失败，请检查网络或账号权限") from exc
+        if not isinstance(records, list):
+            raise ServiceError("云端历史返回格式暂不支持")
+        samples = decode_records(records, metric, codec, start, end)
+        moments = [moment for record in records if (moment := record_time(record)) is not None
+                   and start <= moment <= end]
+        if records and not samples:
+            raise ServiceError("云端历史不包含可解析的传感器读数")
+        next_end = (int(min(moments)) - 1
+                    if len(records) >= PAGE_SIZE and moments and min(moments) > start else None)
+        next_source = source + 1 if not records and source + 1 < len(sources) else None
+        return {"samples": samples, "nextEnd": next_end, "nextSource": next_source}
+
+    @_serialized
     def write_prop(self, did: str, name: str, value) -> None:
         dev = self._get_device(did)
         try:
@@ -357,36 +565,13 @@ class MijiaService:
             raise _wrap_error(exc, f"执行动作 {name} 失败") from exc
 
     def _get_device(self, did: str) -> mijiaDevice:
-        # 构造 mijiaDevice 本身要发两次网络请求（设备列表 + spec 拉取），
-        # 按 did 缓存实例，面板切换时才不会反复打接口
-        if did not in self._device_cache:
-            if did not in self._device_index:
-                self._refresh_device_index()
-            entry = self._device_index.get(did)
-            if entry is not None and not entry[1]:
-                # 云端未下发 spec_type（手表、第三方牙刷等无公开规格的
-                # 设备），上游 5.x 会拿空值拉规格抛 ValueError；这里提前
-                # 拦截给出用户可读提示，仅对确实存在于列表的无规格设备生效
-                raise ServiceError(
-                    "该设备无公开的功能规格（常见于仅蓝牙连接的产品），"
-                    "无法提供控制面板")
-            try:
-                self._device_cache[did] = mijiaDevice(self._api, did=did)
-            except DeviceNotFoundError:
-                # 上游构造只查自有设备列表（不含共享设备），共享设备
-                # 必然在此失败；按上游 __init__ 的字段手工组装，后续
-                # get/set/run_action 与自有设备走完全相同的代码路径
-                self._device_cache[did] = self._build_shared_device(did)
-            except GetDeviceInfoError as exc:
-                # 无公开功能规格的设备（常见于仅蓝牙连接的产品）：
-                # 没有属性/动作可控制，给出用户可读的明确提示
-                raise ServiceError(
-                    "该设备无公开的功能规格（常见于仅蓝牙连接的产品），"
-                    "无法提供控制面板") from exc
-            except Exception as exc:
-                raise _wrap_error(exc, "加载设备信息失败") from exc
-            self._patch_device_zh(self._device_cache[did])
-        return self._device_cache[did]
+        # 按 did 缓存实例，面板切换时不再重复组装
+        dev = self._device_cache.get(did)
+        if dev is None:
+            dev = self._build_device(did)
+            self._patch_device_zh(dev)
+            self._device_cache[did] = dev
+        return dev
 
     @staticmethod
     def _patch_device_zh(dev: mijiaDevice) -> None:
@@ -406,33 +591,37 @@ class MijiaService:
         for act in dev.action_list.values():
             act.desc = spec_zh.action_desc_zh(act.name, act.desc)
 
-    def _build_shared_device(self, did: str) -> mijiaDevice:
-        """为共享设备手工组装 mijiaDevice（上游构造器不支持共享设备）。"""
+    def _build_device(self, did: str) -> mijiaDevice:
+        """按设备索引和规格缓存组装 mijiaDevice，自有与共享设备同一条路径。
+
+        上游构造器要把所有家庭的设备列表重新拉一遍（约 1+2H 次请求）才
+        找到这台设备，共享设备还必然找不到、请求白发；读规格时又绕过
+        _fetch_spec_once 的锁直接读写缓存文件。这里改用 list_devices 已建
+        好的索引，规格与开关轮询共用内存缓存和同一把规格锁。
+        """
         if did not in self._device_index:
             self._refresh_device_index()
-        model, spec_type, name = self._device_index.get(did, ("", "", ""))
-        if not model:
+        entry = self._device_index.get(did)
+        if entry is None:
             raise ServiceError(f"未找到设备 {did}")
+        model, spec_type, name = entry
         if not spec_type:
-            raise ServiceError(
-                "该设备无公开的功能规格（常见于仅蓝牙连接的产品），"
-                "无法提供控制面板")
-        try:
-            dev_info = get_device_info(
-                spec_type, cache_path=self._api.auth_data_path.parent)
-        except GetDeviceInfoError as exc:
-            raise ServiceError(
-                "该设备无公开的功能规格（常见于仅蓝牙连接的产品），"
-                "无法提供控制面板") from exc
-        except Exception as exc:
-            raise _wrap_error(exc, "加载设备信息失败") from exc
+            # 云端未下发 spec_type（手表、第三方牙刷等无公开规格的
+            # 设备），上游 5.x 会拿空值拉规格抛 ValueError；这里提前
+            # 拦截给出用户可读提示
+            raise ServiceError(_NO_SPEC_MESSAGE)
+        dev_info = self._device_spec(spec_type)
 
         dev = mijiaDevice.__new__(mijiaDevice)
         dev.api = self._api
         dev.did = did
         dev.model = model
         dev.name = name or dev_info.get("name", did)
-        dev.sleep_time = 0.5
+        # 上游每次 get/set/run_action 之后 sleep 0.5 秒，而且发生在服务锁
+        # 内、唯一的控制线程上：每调一次音量、亮度或执行一个动作，整个
+        # 控制队列都多停半秒。界面层写入是乐观更新，回读本来就延后，
+        # 用不着这段等待
+        dev.sleep_time = 0
         # prop_list/action_list 必须最后赋值：上游 __setattr__ 在
         # prop_list 存在后会拦截同名属性写入并转发为设备控制
         prop_list: dict[str, DevProp] = {}
@@ -446,6 +635,30 @@ class MijiaService:
             act["name"]: DevAction(act) for act in dev_info.get("actions", [])
         }
         return dev
+
+    def _device_spec(self, spec_type: str) -> dict:
+        """控制面板用的规格：命中内存缓存直接用，否则在规格锁内加载。
+
+        与 _fetch_spec_once 共用锁和缓存，但保留失败原因：没有公开
+        规格和网络失败给用户的提示不同。打开面板是用户操作，不受
+        轮询的 30 秒重试退避限制。
+        """
+        with self._spec_guard:
+            lock = self._spec_fetch_locks.setdefault(spec_type, threading.RLock())
+        with lock:
+            spec = self._spec_cache.get(spec_type)
+            if spec is not None:
+                return spec
+            try:
+                spec = self._load_spec(spec_type, self._api.auth_data_path.parent)
+            except GetDeviceInfoError as exc:
+                # 无公开功能规格的设备（常见于仅蓝牙连接的产品）
+                raise ServiceError(_NO_SPEC_MESSAGE) from exc
+            except Exception as exc:
+                raise _wrap_error(exc, "加载设备信息失败") from exc
+            self._spec_cache[spec_type] = spec
+            self._spec_retry_after.pop(spec_type, None)
+            return spec
 
     # ---------- 开关状态（卡片快速控制用） ----------
 
@@ -496,6 +709,8 @@ class MijiaService:
         子 did：那样每次都会白等约 6 秒才拿到拒绝。
         """
         info = self._specs_for([did]).get(did)
+        if info is None and self._device_index.get(did, ("", "", ""))[1]:
+            raise ServiceError("设备规格暂不可用，请稍后重试")
         method = self._find_on_method(info, did) if info else None
         if method is None:
             raise ServiceError("设备不支持开关控制")
@@ -542,6 +757,11 @@ class MijiaService:
         target_of: dict[str, str] = {}
         for did in dids:
             info = spec_map.get(did)
+            entry = self._device_index.get(did, ("", "", ""))
+            if info is None and len(entry) > 1 and entry[1]:
+                # A published URN with no fetched spec is UNKNOWN, not an
+                # authoritative absence of power capability. Retry later.
+                continue
             method = self._find_on_method(info, did) if info else None
             if method is None:
                 # spec 缺失或无开关属性，直接记为无能力。
@@ -650,23 +870,22 @@ class MijiaService:
         if not spec_type:
             return None
         try:
+            return self._load_spec(spec_type, cache_dir)
+        except Exception:
+            # 个别规格在 miot-spec.org 不存在（如第三方牙刷），按无能力处理
+            return None
+
+    @staticmethod
+    def _load_spec(spec_type: str, cache_dir) -> dict:
+        """读一份规格（上游文件缓存或 miot-spec.org），失败时抛出原异常。"""
+        try:
             info = get_device_info(spec_type, cache_path=cache_dir)
         except (json.JSONDecodeError, UnicodeDecodeError):
             # 上游缓存文件损坏（多见于并发写坏）。不删掉重拉的话，
             # 该规格的能力信息将永久缺失，开关与温湿度控件随之消失；
             # 缓存文件按 spec_type 命名，冒号替换为下划线（与上游一致）
-            try:
-                (Path(cache_dir)
-                 / f"{spec_type.replace(':', '_')}.json").unlink(missing_ok=True)
-            except OSError:
-                return None
-            try:
-                info = get_device_info(spec_type, cache_path=cache_dir)
-            except Exception:
-                return None
-        except Exception:
-            # 个别规格在 miot-spec.org 不存在（如第三方牙刷），按无能力处理
-            return None
+            (Path(cache_dir) / f"{spec_type.replace(':', '_')}.json").unlink(missing_ok=True)
+            info = get_device_info(spec_type, cache_path=cache_dir)
         # 部分品类（音箱、温湿度计等）官方数据缺中文 comment，
         # 按属性/动作名兜底补齐，避免界面退化为纯英文（见 spec_zh）
         spec_zh.apply_fallback(info)
@@ -797,13 +1016,19 @@ class MijiaService:
 
         # did -> 属性名 -> 数值，最终按选择顺序拼成文案
         values: dict[str, dict[str, float]] = {}
+        # 所在批次请求失败的设备：不出现在结果里，调用方保留上一份读数。
+        # 曾经任一批失败就整体返回全 None，前端把它当成「确实没有读数」，
+        # 一次网络抖动就清空所有副标题并写进缓存
+        failed: set[str] = set()
+        last_error: Exception | None = None
         for start in range(0, len(queries), _BATCH_SIZE):
             batch = queries[start:start + _BATCH_SIZE]
             try:
                 rets = self._api.get_devices_prop(batch)
-            except Exception:
-                # 读数失败只影响副标题展示，不值得打断主流程
-                return {did: None for did in dids}
+            except Exception as exc:
+                last_error = exc
+                failed.update(str(query["did"]) for query in batch)
+                continue
             for item in rets:
                 entry = key_to_metric.get(
                     (str(item.get("did")), item.get("siid"), item.get("piid"))
@@ -816,8 +1041,14 @@ class MijiaService:
                 except (KeyError, TypeError, ValueError):
                     continue
                 values.setdefault(did, {})[metric] = value
+        if last_error is not None and all(
+                str(query["did"]) in failed for query in queries):
+            # 一批都没成功：交给调用方的失败分支，而不是伪装成「没有读数」
+            raise _wrap_error(last_error, "读取设备读数失败") from last_error
 
         for did in dids:
+            if did in failed:
+                continue
             got = values.get(did, {})
             # 副标题只拼用户要的那几项；温湿度是顺带读的，不进文案
             wanted = (selections[did] if did in selections
@@ -828,6 +1059,8 @@ class MijiaService:
         if climate_out is not None:
             # 胶囊数据要覆盖两类设备：有副标题需求的，以及只为胶囊读的
             for did in list(dids) + extra:
+                if did in failed:
+                    continue
                 got = values.get(did, {})
                 climate_out[did] = {name: got[name]
                                     for name in _DEFAULT_METRICS if name in got}
@@ -842,9 +1075,8 @@ class MijiaService:
         """
         try:
             raw_items = self._api.get_consumable_items()
-        except Exception:
-            logger.debug("读取耗材列表失败", exc_info=True)
-            return []
+        except Exception as exc:
+            raise _wrap_error(exc, "读取耗材列表失败") from exc
         result: list[dict] = []
         for item in raw_items or []:
             if item.get("is_ignore"):
@@ -894,8 +1126,10 @@ class MijiaService:
             spec_type = self._device_index.get(did, ("", "", ""))[1]
             if not spec_type:
                 result[did] = None
-            elif spec_type in self._spec_cache:
+            elif self._spec_cache.get(spec_type) is not None:
                 result[did] = self._spec_cache[spec_type]
+            elif time.monotonic() < getattr(self, "_spec_retry_after", {}).get(spec_type, 0):
+                result[did] = None
             else:
                 to_fetch.append(spec_type)
         # 保序去重：同上循环里内存缓存未命中时会把同规格多台设备重复
@@ -906,10 +1140,11 @@ class MijiaService:
             cache_dir = self._api.auth_data_path.parent
             with ThreadPoolExecutor(max_workers=min(_SPEC_WORKERS, len(to_fetch))) as pool:
                 fetched = pool.map(
-                    lambda st: self._fetch_spec(st, cache_dir), to_fetch
+                    lambda st: self._fetch_spec_once(st, cache_dir), to_fetch
                 )
                 for spec_type, spec in zip(to_fetch, fetched):
-                    self._spec_cache[spec_type] = spec
+                    if spec is not None:
+                        self._spec_cache[spec_type] = spec
             for did in dids:
                 if did not in result:
                     result[did] = self._spec_cache.get(
@@ -917,6 +1152,71 @@ class MijiaService:
                     )
         return result
 
+    def _fetch_spec_once(self, spec_type, cache_dir):
+        # Separate locks protect public-spec files, without owning the Xiaomi
+        # authenticated Session lock during independent HTTP downloads.
+        with self._spec_guard:
+            lock = self._spec_fetch_locks.setdefault(spec_type, threading.RLock())
+        with lock:
+            if self._spec_cache.get(spec_type) is not None:
+                return self._spec_cache[spec_type]
+            if time.monotonic() < self._spec_retry_after.get(spec_type, 0):
+                return None
+            spec = self._fetch_spec(spec_type, cache_dir)
+            if spec is None:
+                self._spec_retry_after[spec_type] = time.monotonic() + 30
+            else:
+                self._spec_cache[spec_type] = spec
+                self._spec_retry_after.pop(spec_type, None)
+            return spec
+
+    def prepare_specs(self, dids):
+        """在资源队列上预取规格，排在控制队列读取之前；不占会话锁。
+
+        只处理索引里已有的设备。以前遇到索引里没有的 did（带缓存启动时
+        索引是空的）会走 @_serialized 的 _refresh_device_index，在资源线程
+        上拿会话锁再完整拉一遍设备列表，和控制线程的刷新重复。没进索引的
+        设备留给控制队列上的 power_states 补齐。
+        """
+        known = [did for did in dids if did in self._device_index]
+        if known:
+            self._specs_for(known)
+
+    def specs_ready(self, dids) -> bool:
+        """这些设备的规格是否都已就绪，不必再排资源队列预取。
+
+        资源队列上还有图标下载、天气、产品页抓取，单个任务最长 15 秒；
+        规格全在内存里时开关轮询直接进控制队列，不在后面排队。
+        """
+        now = time.monotonic()
+        for did in dids:
+            entry = self._device_index.get(did)
+            if entry is None:
+                return False
+            spec_type = entry[1]
+            if (spec_type and self._spec_cache.get(spec_type) is None
+                    and now >= self._spec_retry_after.get(spec_type, 0)):
+                return False
+        return True
+
+    def seed_device_index(self, devices) -> None:
+        """用本地缓存的设备列表预填设备索引，启动缓存命中时调用。
+
+        带缓存启动时索引是空的，第一轮开关轮询会为补索引再完整拉一遍
+        设备列表。缓存里已有 model、spec_type 和云端名称；实时条目不覆盖。
+        """
+        for device in devices:
+            did = str(getattr(device, "did", "") or "")
+            if did and did not in self._device_index:
+                self._device_index[did] = (
+                    getattr(device, "model", "") or "",
+                    getattr(device, "spec_type", "") or "",
+                    getattr(device, "cloud_name", "") or getattr(device, "name", "") or "")
+
+    def reset_capability_retries(self):
+        self._spec_retry_after.clear()
+
+    @_serialized
     def _refresh_device_index(self) -> None:
         """重建 did -> (model, spec_type, name) 索引，自有与共享设备合并。
 
@@ -937,27 +1237,35 @@ class MijiaService:
 
     # ---------- 场景（手动控制） ----------
 
-    def _home_ids_map(self) -> dict[str, str]:
-        """家庭名 -> 家庭 ID 映射，懒加载缓存。
+    @staticmethod
+    def _names_by_home_id(homes: list[dict]) -> dict[str, str]:
+        # Names are presentation only: two homes may share the same name.
+        return {str(home.get("id") or home.get("home_id")): str(home.get("name") or "")
+                for home in homes if home.get("id") or home.get("home_id")}
 
-        场景接口要家庭 ID 而界面层只有显示名；家庭结构变更概率
-        极低，一次拉取后长期复用。
-        """
-        if self._home_ids is None:
+    def _home_names_map(self) -> dict[str, str]:
+        """ID -> display name; refreshed together with the device list."""
+        if self._home_names is None:
             try:
                 homes = self._api.get_homes_list()
             except Exception as exc:
                 raise _wrap_error(exc, "获取家庭列表失败") from exc
-            self._home_ids = {
-                str(h.get("name") or ""): str(h.get("id") or "") for h in homes}
-        return self._home_ids
+            self._remember_home_owners(homes)
+            self._home_names = self._names_by_home_id(homes)
+        return self._home_names
 
     @_serialized
-    def scene_list(self, home_name: str | None = None) -> list[SceneInfo]:
+    def scene_list(self, home_name: str | None = None, *, home_id: str | None = None) -> list[SceneInfo]:
         """获取手动场景列表；home_name 为 None 时返回全部家庭的场景。"""
-        home_id: str | None = None
         if home_name is not None:
-            home_id = self._home_ids_map().get(home_name)
+            try:
+                homes = self._api.get_homes_list()
+            except Exception as exc:
+                raise _wrap_error(exc, "获取家庭列表失败") from exc
+            self._remember_home_owners(homes)
+            self._home_names = self._names_by_home_id(homes)
+            matches = [key for key, name in self._home_names.items() if name == home_name]
+            home_id = matches[0] if len(matches) == 1 else None
             if home_id is None:
                 # 界面家庭名在映射里不存在（如「未知」），视为无场景
                 return []
@@ -965,7 +1273,7 @@ class MijiaService:
             scenes = self._api.get_scenes_list(home_id)
         except Exception as exc:
             raise _wrap_error(exc, "获取场景列表失败") from exc
-        id_to_name = {v: k for k, v in self._home_ids_map().items()}
+        id_to_name = self._home_names_map()
         return [
             SceneInfo(
                 scene_id=str(s.get("scene_id") or ""),
@@ -1036,87 +1344,19 @@ class MijiaService:
             return None
         return ret.headers.get("Location")
 
-    @_serialized
     def icon_file(self, model: str, url: str) -> Path | None:
-        """下载图标到本地缓存并返回文件路径；已存在直接返回，失败返回 None。"""
-        path = icon_store.icon_path(model)
-        if path.exists():
-            return path
-        import requests
-
-        try:
-            r = requests.get(url, timeout=15)
-            if r.status_code != 200 or not r.content:
-                logger.warning("下载设备图标失败 %s: HTTP %s", model, r.status_code)
-                return None
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(r.content)
-            return path
-        except Exception as exc:
-            logger.warning("下载设备图标失败 %s: %s", model, exc)
-            return None
+        return self._resources.icon_file(model, url)
 
     def has_product_page_name(self, model: str) -> bool:
         """该型号的产品页中文名是否已解析过（含“确认无”的情况）。"""
-        return model in self._product_page_names
+        return self._resources.has_product_name(model)
 
     def cached_product_page_names(self, models: list[str]) -> dict[str, str]:
         """已解析且含中文的产品页名称（model -> name）。"""
-        result: dict[str, str] = {}
-        for model in models:
-            name = self._product_page_names.get(model)
-            if name and any("\u4e00" <= ch <= "\u9fff" for ch in name):
-                result[model] = name
-        return result
+        return self._resources.cached_product_names(models)
 
-    @_serialized
     def product_page_name(self, model: str) -> str | None:
-        """抓取 miot-spec 产品页（/p/<model>）的中文商品名。
-
-        用于无公开 spec 的设备（如仅蓝牙类）：这类设备在 /spec/ 路径
-        404、specSummary.available=False，没有 spec 产品名可读，只有
-        产品页里有本地化商品名。任何失败都缓存 None（含网络超时）：
-        该功能只是显示名锦上添花，而 jobs 是单线程串行队列，若失败不
-        记忆，秒级的轮询会把超时请求反复排进队列，堵死后续设备控制。
-        老站已基本不可用（响应超时或 404），失败记忆让每型号一个会
-        话只踩一次坑。阻塞，须后台线程调用。
-        """
-        if model in self._product_page_names:
-            return self._product_page_names[model]
-        import requests
-
-        def _fetch(path: str) -> str | None:
-            """取某个详情页里的商品名，任何异常都当没有。"""
-            try:
-                resp = requests.get(
-                    f"https://home.miot-spec.com/{path}/{model}", timeout=3,
-                    headers={"User-Agent": "Mozilla/5.0"})
-                if resp.status_code != 200:
-                    return None
-                matched = re.search(
-                    r'<script data-page="app" type="application/json">(.*?)</script>',
-                    resp.text, re.S)
-                if not matched:
-                    return None
-                product = json.loads(matched.group(1)).get("props", {}).get("product", {})
-                return product.get("name") or None
-            except Exception as exc:
-                logger.warning("产品页名称查询失败 %s/%s: %s", path, model, exc)
-                return None
-
-        name = None
-        # 两个路径登记的信息并不一致：有的型号 /p/ 是 404 或超时，
-        # 但 /spec/ 里有商品名，所以前一个拿不到时补查一次
-        for path in ("p", "spec"):
-            candidate = _fetch(path)
-            if candidate and any("一" <= ch <= "鿿" for ch in candidate):
-                name = candidate
-                break
-        self._product_page_names[model] = name
-        if name:
-            # 只把成功结果落盘：失败留给下次启动重试
-            name_store.save({m: n for m, n in self._product_page_names.items() if n})
-        return name
+        return self._resources.product_page_name(model)
 
     def spec_has_published_functions(self, spec_type: str) -> bool | None:
         """该规格是否发布过含属性的功能 spec。

@@ -1,0 +1,5 @@
+Ant Design Icons — outlined SVG paths
+https://github.com/ant-design/ant-design-icons/tree/7f2516ac91226d2b41f93b35cb5197c8d94f7189
+Original SVG viewBox: 0 0 1024 1024; paths are unmodified.
+Bundled offline; no icon service is contacted at runtime.
+Regenerate: python tools/import_ui_icons.py

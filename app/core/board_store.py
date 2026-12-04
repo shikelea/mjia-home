@@ -12,7 +12,8 @@ Board 是"常驻抬眼即用"，两者设备诉求不同（Board 放常开的灯
     enabled  是否启用桌面挂件（开启即启动时显示，关闭则整块不出现）
     devices  设备 did 列表，顺序即展示顺序
     columns  单排最多放几张设备卡片（1–9）
-    opacity  窗口透明度（0.30–1.00，拖动滑块时实时写入）
+    opacity  窗口透明度（0.30–1.00，前端预览、去抖后保存）
+    background_opacity QML 背景不透明度（0–1），不影响文字和按钮
     geom     窗口位置与宽高，恢复上次摆放
     collapsed 折叠为细横条的开关
     bg       背景色（"#rrggbb"）；None = 跟随主题
@@ -22,9 +23,11 @@ Board 是"常驻抬眼即用"，两者设备诉求不同（Board 放常开的灯
     locked   是否锁定（锁定后隐藏标题栏、禁止拖动、形态固定）
 """
 
+import math
 import re
 
 from app.core import _json_store
+from app.core.panel_content import SCENE_KEYS as _SCENE_KEYS, device_ids, scene_snapshots, ordered_items
 
 _VERSION = 1
 _FILENAME = "board.json"
@@ -34,7 +37,6 @@ _COLUMN_MIN, _COLUMN_MAX = 1, 9
 # 只接受 #rrggbb：写盘的值一律来自取色器或预设色板，格式不对按"跟随主题"处理
 _BG_PATTERN = re.compile(r"^#[0-9a-fA-F]{6}$")
 # 场景快照字段：与 tray_store 保持一致，执行只认 scene_id/home_id
-_SCENE_KEYS = ("scene_id", "name", "home_id", "home_name")
 
 
 def _empty() -> dict:
@@ -62,12 +64,17 @@ def _empty() -> dict:
 
 
 def _read_raw() -> dict:
-    raw = _json_store.read_json(_json_store.data_file(_FILENAME), _empty())
+    path = _json_store.data_file(_FILENAME)
+    raw = _json_store.read_json(path, _empty())
     if raw.get("version") != _VERSION:
+        _json_store.quarantine(path, f"不认识的版本 {raw.get('version')!r}")
         return _empty()
-    devices = raw.get("devices")
-    if not isinstance(devices, list) or not all(isinstance(d, str) for d in devices):
+    devices = raw.get("devices", [])
+    if not isinstance(devices, list):
+        _json_store.quarantine(path, "devices 不是列表")
         return _empty()
+    # 单个坏项只丢掉它自己，不能连带清空整块挂件的其它配置
+    raw["devices"] = [d for d in devices if isinstance(d, str) and d]
     _migrate_legacy_flags(raw)
     for k, v in _empty().items():
         raw.setdefault(k, v)
@@ -99,6 +106,8 @@ def _clamp(value: float, lo: float, hi: float, default: float) -> float:
         v = float(value)
     except (TypeError, ValueError):
         return default
+    if not math.isfinite(v):
+        return default
     return min(max(v, lo), hi)
 
 
@@ -107,16 +116,10 @@ def load_devices() -> list[str]:
     return list(_read_raw().get("devices", []))
 
 
+@_json_store.synchronized(_FILENAME)
 def save_devices(dids: list[str]) -> None:
     raw = _read_raw()
-    seen: set[str] = set()
-    uniq: list[str] = []
-    for d in dids:
-        s = str(d)
-        if s not in seen:
-            seen.add(s)
-            uniq.append(s)
-    raw["devices"] = uniq
+    raw["devices"] = device_ids(dids)
     _write_raw(raw)
 
 
@@ -129,6 +132,7 @@ def get_columns() -> int:
     return value if _COLUMN_MIN <= value <= _COLUMN_MAX else 3
 
 
+@_json_store.synchronized(_FILENAME)
 def set_columns(value: int) -> None:
     raw = _read_raw()
     try:
@@ -144,9 +148,24 @@ def get_opacity() -> float:
     return round(_clamp(_read_raw().get("opacity", 0.92), _OPACITY_MIN, _OPACITY_MAX, 0.92), 2)
 
 
+@_json_store.synchronized(_FILENAME)
 def set_opacity(value: float) -> None:
     raw = _read_raw()
     raw["opacity"] = round(_clamp(value, _OPACITY_MIN, _OPACITY_MAX, 0.92), 2)
+    _write_raw(raw)
+
+
+def get_background_opacity() -> float:
+    """Use the old opacity as the initial surface alpha for existing boards."""
+    raw = _read_raw()
+    return round(_clamp(raw.get("background_opacity", raw.get("opacity", 0.92)),
+                        0.0, 1.0, 0.92), 2)
+
+
+@_json_store.synchronized(_FILENAME)
+def set_background_opacity(value: float) -> None:
+    raw = _read_raw()
+    raw["background_opacity"] = round(_clamp(value, 0.0, 1.0, 0.92), 2)
     _write_raw(raw)
 
 
@@ -164,6 +183,7 @@ def get_geometry() -> tuple[int, int, int, int] | None:
     return x, y, w, h
 
 
+@_json_store.synchronized(_FILENAME)
 def set_geometry(x: int, y: int, w: int, h: int) -> None:
     raw = _read_raw()
     raw["geom"] = [int(x), int(y), int(w), int(h)]
@@ -175,6 +195,7 @@ def get_collapsed() -> bool:
     return bool(_read_raw().get("collapsed", False))
 
 
+@_json_store.synchronized(_FILENAME)
 def set_collapsed(value: bool) -> None:
     raw = _read_raw()
     raw["collapsed"] = bool(value)
@@ -190,6 +211,7 @@ def get_enabled() -> bool:
     return bool(_read_raw().get("enabled", False))
 
 
+@_json_store.synchronized(_FILENAME)
 def set_enabled(value: bool) -> None:
     raw = _read_raw()
     raw["enabled"] = bool(value)
@@ -208,6 +230,7 @@ def get_bg() -> str | None:
     return None
 
 
+@_json_store.synchronized(_FILENAME)
 def set_bg(value: str | None) -> None:
     raw = _read_raw()
     if value is None:
@@ -225,6 +248,7 @@ def get_topmost() -> bool:
     return bool(_read_raw().get("topmost", False))
 
 
+@_json_store.synchronized(_FILENAME)
 def set_topmost(value: bool) -> None:
     raw = _read_raw()
     raw["topmost"] = bool(value)
@@ -248,17 +272,10 @@ def load_scenes() -> list[dict]:
     return result
 
 
+@_json_store.synchronized(_FILENAME)
 def save_scenes(scenes: list[dict]) -> None:
     raw = _read_raw()
-    seen: set[str] = set()
-    uniq: list[dict] = []
-    for item in scenes:
-        sid = str(item.get("scene_id") or "")
-        if not sid or sid in seen:
-            continue
-        seen.add(sid)
-        uniq.append({k: str(item.get(k) or "") for k in _SCENE_KEYS})
-    raw["scenes"] = uniq
+    raw["scenes"] = scene_snapshots(scenes)
     _write_raw(raw)
 
 
@@ -286,20 +303,21 @@ def load_order() -> list[dict]:
             [{"type": "scene", "id": s["scene_id"]} for s in load_scenes()])
 
 
+@_json_store.synchronized(_FILENAME)
 def save_order(order: list[dict]) -> None:
     raw = _read_raw()
-    seen: set[tuple[str, str]] = set()
-    uniq: list[dict] = []
-    for item in order:
-        if not isinstance(item, dict):
-            continue
-        t = str(item.get("type") or "")
-        i = str(item.get("id") or "")
-        if t not in ("device", "scene") or not i or (t, i) in seen:
-            continue
-        seen.add((t, i))
-        uniq.append({"type": t, "id": i})
-    raw["order"] = uniq
+    raw["order"] = ordered_items(order)
+    _write_raw(raw)
+
+
+@_json_store.synchronized(_FILENAME)
+def save_content(dids: list[str], *, order: list[dict], scenes: list[dict] | None = None) -> None:
+    """Commit selection and display order in one atomic file replacement."""
+    raw = _read_raw()
+    raw["devices"] = device_ids(dids)
+    raw["order"] = ordered_items(order)
+    if scenes is not None:
+        raw["scenes"] = scene_snapshots(scenes)
     _write_raw(raw)
 
 
@@ -310,6 +328,7 @@ def get_locked() -> bool:
     return bool(_read_raw().get("locked", False))
 
 
+@_json_store.synchronized(_FILENAME)
 def set_locked(value: bool) -> None:
     raw = _read_raw()
     raw["locked"] = bool(value)

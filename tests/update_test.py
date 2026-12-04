@@ -54,7 +54,7 @@ dlg.show()
 app.processEvents()
 
 assert "发现新版本" in dlg._title.text()
-assert dlg._brand.text() == "米家 - Windows"
+assert dlg._brand.text() == "mjia-home"
 # 品牌名与标题同样字号、同样高亮，一眼看出是哪个软件在更新
 assert dlg._brand.font().pointSizeF() == dlg._title.font().pointSizeF()
 # 右上角 × 已去掉，由底部「稍后提醒」承担关闭

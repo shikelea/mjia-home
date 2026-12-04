@@ -30,9 +30,9 @@ from app.ui.si_theme import (
 )
 from app.ui.toast import Toast
 
-GITHUB_URL = "https://github.com/huanyuejue/MiHome-Windows"
+GITHUB_URL = "https://github.com/shikelea/mjia-home"
 MIJIA_API_URL = "https://github.com/Do1e/mijia-api"
-LICENSE_URL = "https://github.com/huanyuejue/MiHome-Windows/blob/main/LICENSE"
+LICENSE_URL = "https://github.com/shikelea/mjia-home/blob/main/LICENSE"
 
 # 与 pyproject.toml 的 project.license 保持一致
 LICENSE_ID = "GPL-3.0-or-later"
@@ -113,7 +113,7 @@ class AboutDialog(OverlayDialog):
 
         title_col = QVBoxLayout()
         title_col.setSpacing(4)
-        self._title_label = QLabel("米家 - MiHome for Windows")
+        self._title_label = QLabel("米家 · mjia-home")
         title_col.addWidget(self._title_label)
         version_text = f"v{__version__}"
         if api_version:
@@ -182,7 +182,7 @@ class AboutDialog(OverlayDialog):
         lic_head.addWidget(self._lic_badge_label)
         lic_text.addLayout(lic_head)
         self._lic_label = QLabel(
-            "Copyright (C) 2026 MiHome-Windows contributors。本项目以 "
+            "Copyright (C) 2026 MiHome-Windows contributors、mjia-home contributors。本项目以 "
             f'<a href="{LICENSE_URL}">GNU General Public License v3.0</a>'
             " 或更高版本发布，可自由使用、修改与再分发；分发衍生作品时"
             "需保持同一许可并附上许可证全文。")

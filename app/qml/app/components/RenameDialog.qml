@@ -4,6 +4,7 @@ import "."
 // 改名对话框：镜像 rename_dialog.py——留空或点「恢复默认」还原云端名。
 ModalDialog {
     id: dialog
+    objectName: "renameDialog"
 
     property string did: ""
     property string cloudName: ""
@@ -30,6 +31,7 @@ ModalDialog {
 
     ModalInput {
         id: nameInput
+        objectName: "renameNameInput"
         onAccepted: dialog._commit(nameInput.text)
     }
 
@@ -53,10 +55,12 @@ ModalDialog {
             anchors.verticalCenter: parent.verticalCenter
             spacing: 10
             ModalButton {
+                objectName: "renameCancelButton"
                 label: "取消"
                 onClicked: dialog.close_()
             }
             ModalButton {
+                objectName: "renameConfirmButton"
                 label: "确定"
                 primary: true
                 onClicked: dialog._commit(nameInput.text)

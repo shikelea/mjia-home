@@ -1,0 +1,46 @@
+name: Quality and package
+
+on: [push, pull_request]
+
+jobs:
+  regression:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.10', '3.13']
+    env:
+      MIHOME_OFFLINE: '1'
+      QT_QPA_PLATFORM: offscreen
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            requirements/*.lock
+      - name: Install tested release dependencies
+        if: matrix.python == '3.13'
+        run: python -m pip install -c requirements/runtime.lock -e '.[dev]'
+      - name: Check minimum supported Python
+        if: matrix.python == '3.10'
+        run: python -m pip install -e '.[dev]'
+      - run: python -m pip check
+      - run: python -m ruff check app tests tools run.py
+      - run: python tools/check_project.py
+      - run: python -X utf8 -m tests
+      - name: Build distribution
+        run: python -m build --no-isolation --outdir .tmp/artifacts
+      - name: Verify installed wheel and QML plugins
+        shell: pwsh
+        run: |
+          $wheel = Get-ChildItem .tmp/artifacts/*.whl | Select-Object -First 1
+          $sdist = Get-ChildItem .tmp/artifacts/*.tar.gz | Select-Object -First 1
+          python tools/verify_artifact.py $wheel.FullName --sdist $sdist.FullName
+      - uses: actions/upload-artifact@v4
+        with:
+          name: distribution-python-${{ matrix.python }}
+          path: .tmp/artifacts/*

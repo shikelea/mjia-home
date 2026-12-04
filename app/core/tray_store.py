@@ -11,10 +11,10 @@ home_id，快照名保证离线/未刷新时快捷窗口仍可显示）；order 
 """
 
 from app.core import _json_store
+from app.core.panel_content import SCENE_KEYS as _SCENE_KEYS, device_ids, scene_snapshots, ordered_items
 
 _VERSION = 1
 _FILENAME = "tray.json"
-_SCENE_KEYS = ("scene_id", "name", "home_id", "home_name")
 
 
 def _empty() -> dict:
@@ -22,12 +22,17 @@ def _empty() -> dict:
 
 
 def _read_raw() -> dict:
-    raw = _json_store.read_json(_json_store.data_file(_FILENAME), _empty())
+    path = _json_store.data_file(_FILENAME)
+    raw = _json_store.read_json(path, _empty())
     if raw.get("version") != _VERSION:
+        _json_store.quarantine(path, f"不认识的版本 {raw.get('version')!r}")
         return _empty()
-    devices = raw.get("devices")
-    if not isinstance(devices, list) or not all(isinstance(d, str) for d in devices):
+    devices = raw.get("devices", [])
+    if not isinstance(devices, list):
+        _json_store.quarantine(path, "devices 不是列表")
         return _empty()
+    # 单个坏项只丢掉它自己，不能连带清空场景与排序
+    raw["devices"] = [d for d in devices if isinstance(d, str) and d]
     return raw
 
 
@@ -38,6 +43,24 @@ def _write_raw(raw: dict) -> None:
 def load() -> list[str]:
     """托盘设备 did 列表（与 order 中设备的相对顺序一致）。"""
     return list(_read_raw().get("devices", []))
+
+
+def load_content() -> dict:
+    """Read one coherent snapshot, retaining unresolvable saved memberships."""
+    raw = _read_raw()
+    devices = device_ids(raw.get("devices", []))
+    scenes = scene_snapshots(raw.get("scenes", []) if isinstance(raw.get("scenes"), list) else [])
+    members = ({("device", did) for did in devices}
+               | {("scene", scene["scene_id"]) for scene in scenes})
+    saved_order = raw.get("order", [])
+    order = [item for item in ordered_items(saved_order if isinstance(saved_order, list) else [])
+             if (item["type"], item["id"]) in members]
+    present = {(item["type"], item["id"]) for item in order}
+    order.extend({"type": kind, "id": identifier}
+                 for kind, identifiers in (("device", devices),
+                                           ("scene", [s["scene_id"] for s in scenes]))
+                 for identifier in identifiers if (kind, identifier) not in present)
+    return {"devices": devices, "scenes": scenes, "order": order}
 
 
 def load_scenes() -> list[dict]:
@@ -55,31 +78,17 @@ def load_scenes() -> list[dict]:
     return result
 
 
+@_json_store.synchronized(_FILENAME)
 def save(dids: list[str]) -> None:
     raw = _read_raw()
-    # 去重保序
-    seen: set[str] = set()
-    uniq: list[str] = []
-    for d in dids:
-        s = str(d)
-        if s not in seen:
-            seen.add(s)
-            uniq.append(s)
-    raw["devices"] = uniq
+    raw["devices"] = device_ids(dids)
     _write_raw(raw)
 
 
+@_json_store.synchronized(_FILENAME)
 def save_scenes(scenes: list[dict]) -> None:
     raw = _read_raw()
-    seen: set[str] = set()
-    uniq: list[dict] = []
-    for item in scenes:
-        sid = str(item.get("scene_id") or "")
-        if not sid or sid in seen:
-            continue
-        seen.add(sid)
-        uniq.append({k: str(item.get(k) or "") for k in _SCENE_KEYS})
-    raw["scenes"] = uniq
+    raw["scenes"] = scene_snapshots(scenes)
     _write_raw(raw)
 
 
@@ -105,21 +114,22 @@ def load_order() -> list[dict]:
             [{"type": "scene", "id": s["scene_id"]} for s in load_scenes()])
 
 
+@_json_store.synchronized(_FILENAME)
 def save_order(order: list[dict]) -> None:
     raw = _read_raw()
-    seen: set[tuple[str, str]] = set()
-    uniq: list[dict] = []
-    for item in order:
-        t = str(item.get("type") or "")
-        i = str(item.get("id") or "")
-        if t not in ("device", "scene") or not i or (t, i) in seen:
-            continue
-        seen.add((t, i))
-        uniq.append({"type": t, "id": i})
-    raw["order"] = uniq
+    raw["order"] = ordered_items(order)
     _write_raw(raw)
 
 
+@_json_store.synchronized(_FILENAME)
+def save_content(dids: list[str], *, scenes: list[dict], order: list[dict]) -> None:
+    """Keep membership, scene snapshots and ordering in one durable update."""
+    raw = _read_raw()
+    raw.update(devices=device_ids(dids), scenes=scene_snapshots(scenes), order=ordered_items(order))
+    _write_raw(raw)
+
+
+@_json_store.synchronized(_FILENAME)
 def add(did: str) -> None:
     dids = load()
     if str(did) not in dids:
@@ -127,6 +137,7 @@ def add(did: str) -> None:
         save(dids)
 
 
+@_json_store.synchronized(_FILENAME)
 def remove(did: str) -> None:
     dids = load()
     s = str(did)

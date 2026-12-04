@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""桌面挂件（Widgets Board）离屏回归测试。
+"""桌面组件（Widgets Board）离屏回归测试。
 
 覆盖：board.json 存取与越界钳制、挂件渲染、列数重排、透明度实时
 预览与悬停恢复、一键收起/展开、折叠横条状态点、管理对话框勾选与
@@ -364,13 +364,18 @@ for btn in dlg._col_buttons:
         btn.click()
 assert board_store.get_columns() == 4
 assert previews["columns"] and previews["columns"][-1] == 4
-# 透明度滑块：拖到 40% 应落盘并发出预览信号
+# 透明度滑块：即时预览、释放落盘；不在每个 valueChanged 同步写文件。
+previous_opacity = board_store.get_opacity()
 dlg._opacity_slider.setValue(40)
 assert abs(dlg.opacity() - 0.40) < 1e-6
-assert abs(board_store.get_opacity() - 0.40) < 1e-6
+assert board_store.get_opacity() == previous_opacity
 assert previews["opacity"] and abs(previews["opacity"][-1] - 0.40) < 1e-6
+dlg._opacity_slider.sliderReleased.emit()
+assert abs(board_store.get_opacity() - 0.40) < 1e-6
 # 关闭不崩溃（淡出动画路径）
+dlg._opacity_slider.setValue(41)
 dlg.done(0)
+assert abs(board_store.get_opacity() - 0.41) < 1e-6, "关闭管理窗前必须保存待提交的透明度"
 app.processEvents()
 print("7. 管理对话框勾选 + 预览信号 OK")
 
@@ -428,11 +433,11 @@ assert win._board.collapsed is True
 win.toggle_board_collapse()
 assert win._board.collapsed is False
 
-# 桌面挂件开关：开启 → 显示；关闭 → 隐藏（开关替代旧的 autostart/visible）
+# 桌面组件开关：开启 → 显示；关闭 → 隐藏（开关替代旧的 autostart/visible）
 board_store.set_enabled(True)
 win._apply_board_enabled()
 app.processEvents()
-assert win._board.isVisible(), "开启「桌面挂件」开关后应显示"
+assert win._board.isVisible(), "开启「桌面组件」开关后应显示"
 board_store.set_enabled(False)
 win._apply_board_enabled()
 app.processEvents()
@@ -472,7 +477,7 @@ dark = img.pixelColor(img.width() - 8, img.height() // 2)
 assert dark.name().upper() == "#1E1F24", f"切深色后面板底色未刷新: {dark.name()}"
 print("8. 主窗口接线 OK")
 
-# ---------- 9. 「桌面挂件」开关是显示与否的唯一来源 ----------
+# ---------- 9. 「桌面组件」开关是显示与否的唯一来源 ----------
 # 旧版用 autostart + visible 两个字段表达"要不要开"，勾了关不掉、
 # 关了又自己弹。现在只有一个 enabled：开着就显示，关着就隐藏。
 board_store.set_enabled(False)
@@ -490,7 +495,12 @@ win._board.hide_by_user()
 app.processEvents()
 assert not win._board.isVisible()
 assert board_store.get_enabled() is True, "点 × 不应改开关状态"
-win._apply_board_enabled()      # 模拟下次启动
+# 同一次运行里再次应用开关（手动刷新、关闭设置窗）不能把收起的挂件弹回来
+win._apply_board_enabled()
+app.processEvents()
+assert not win._board.isVisible(), "开关没变，本次收起的挂件被重新弹出"
+win._board_enabled_applied = None   # 模拟下次启动：本次运行还没应用过开关
+win._apply_board_enabled()
 app.processEvents()
 assert win._board.isVisible(), "开关仍开着，重启应恢复显示"
 
@@ -502,7 +512,7 @@ assert not win._board.isVisible()
 board_store.set_enabled(True)
 win._apply_board_enabled()
 app.processEvents()
-print("9. 桌面挂件开关决定显示（点 × 不改开关）OK")
+print("9. 桌面组件开关决定显示（点 × 不改开关）OK")
 
 # ---------- 10. 背景色：预设 / 自定义 / 跟随主题 ----------
 # 存储层：只认 #rrggbb，非法值不写盘（写坏会把挂件刷成全黑或透明）
@@ -574,7 +584,7 @@ assert board_store.get_topmost() is False, "置顶应默认关闭"
 assert win._board.is_topmost() is False
 assert not (win._board.windowFlags() & _Qt.WindowType.WindowStaysOnTopHint), \
     "默认不置顶时窗口标志里不应出现 WindowStaysOnTopHint"
-# 非置顶的桌面挂件不允许抢焦点：点一下只响应点击，不把用户正在用的窗口顶走
+# 非置顶的桌面组件不允许抢焦点：点一下只响应点击，不把用户正在用的窗口顶走
 assert (win._board.windowFlags() & _Qt.WindowType.WindowDoesNotAcceptFocus), \
     "非置顶时应禁止挂件接受焦点"
 # 层级归位走原生 SetWindowPos；离屏环境也不该抛异常
@@ -1127,7 +1137,7 @@ app.processEvents()
 assert not hint.isVisible(), "提示应在收起后隐藏"
 print("20. 自绘悬浮提示（不透明 + 主题配色）OK")
 
-# ---------- 21. 「管理 / 显隐桌面挂件」入口只在开关开启时出现 ----------
+# ---------- 21. 「管理 / 显隐桌面组件」入口只在开关开启时出现 ----------
 board_store.set_enabled(False)
 win._apply_board_enabled()
 app.processEvents()
@@ -1143,13 +1153,13 @@ win._apply_board_enabled()
 app.processEvents()
 assert win._board_manage_action.isVisible(), "开关开启后主菜单应显示管理入口"
 assert win._board_toggle_action.isVisible(), "开关开启后主菜单应显示显隐入口"
-assert win._board_toggle_action.text() == "隐藏桌面挂件", \
+assert win._board_toggle_action.text() == "隐藏桌面组件", \
     f"挂件可见时主菜单文案应为隐藏: {win._board_toggle_action.text()}"
-# 主菜单：旧的「桌面挂件」随手开关已删除（精确同名项不应存在）
+# 主菜单：旧的「桌面组件」随手开关已删除（精确同名项不应存在）
 more_texts = [a.text() for a in win._more_menu.actions() if a.text()]
-assert "桌面挂件" not in more_texts, f"主菜单仍残留「桌面挂件」: {more_texts}"
-assert "管理桌面挂件" in more_texts
-assert "隐藏桌面挂件" in more_texts
+assert "桌面组件" not in more_texts, f"主菜单仍残留「桌面组件」: {more_texts}"
+assert "管理桌面组件" in more_texts
+assert "隐藏桌面组件" in more_texts
 # 刷新与设置独立成顶栏图标按钮，不再占用菜单项
 assert "刷新" not in more_texts and "设置" not in more_texts, \
     f"刷新/设置应独立成图标按钮: {more_texts}"
@@ -1158,29 +1168,29 @@ assert hasattr(win, "_refresh_btn") and hasattr(win, "_settings_btn"), \
 if win._tray is not None:
     tray_texts = [a.text() for a in win._tray._tray.contextMenu().actions()
                   if a.text()]
-    assert "锁定桌面挂件" not in tray_texts, f"托盘菜单仍残留锁定项: {tray_texts}"
-    assert "管理桌面挂件" in tray_texts
+    assert "锁定桌面组件" not in tray_texts, f"托盘菜单仍残留锁定项: {tray_texts}"
+    assert "管理桌面组件" in tray_texts
     toggle_text = win._board_toggle_action.text()
     assert toggle_text in tray_texts, f"托盘菜单缺少显隐项: {tray_texts}"
-    assert (tray_texts.index("管理桌面挂件") < tray_texts.index(toggle_text)
+    assert (tray_texts.index("管理桌面组件") < tray_texts.index(toggle_text)
             < tray_texts.index("定时任务")), \
         f"显隐入口应紧跟管理项、排在定时任务之前: {tray_texts}"
 
-# 点托盘显隐项：挂件隐藏，两处文案同步变为「显示桌面挂件」
+# 点托盘显隐项：挂件隐藏，两处文案同步变为「显示桌面组件」
 win._tray._toggle_board_visible()
 app.processEvents()
-assert not win._board.isVisible(), "点「隐藏桌面挂件」后挂件仍可见"
-assert win._board_toggle_action.text() == "显示桌面挂件", \
+assert not win._board.isVisible(), "点「隐藏桌面组件」后挂件仍可见"
+assert win._board_toggle_action.text() == "显示桌面组件", \
     f"隐藏后主菜单文案未更新: {win._board_toggle_action.text()}"
 win._refresh_board_menu_items()
-assert win._tray._board_toggle_action.text() == "显示桌面挂件", \
+assert win._tray._board_toggle_action.text() == "显示桌面组件", \
     f"隐藏后托盘菜单文案未更新: {win._tray._board_toggle_action.text()}"
-# 再点一次恢复显示，且不改动「桌面挂件」开关
+# 再点一次恢复显示，且不改动「桌面组件」开关
 win._tray._toggle_board_visible()
 app.processEvents()
-assert win._board.isVisible(), "点「显示桌面挂件」后挂件未恢复"
+assert win._board.isVisible(), "点「显示桌面组件」后挂件未恢复"
 assert board_store.get_enabled() is True, "显隐切换不应改动挂件开关"
-assert win._board_toggle_action.text() == "隐藏桌面挂件"
+assert win._board_toggle_action.text() == "隐藏桌面组件"
 print("21. 挂件管理/显隐入口随开关显隐 + 文案切换 OK")
 
 # ---------- 22. 落盘位置在屏幕外 → 拉回可见区 ----------

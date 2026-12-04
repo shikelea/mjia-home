@@ -1,144 +1,132 @@
-"""第 0 阶段 3D 户型原型启动器。
+"""Account-free 3D preview and reproducible screenshots.
 
-独立于主程序：不导入 app.core，不改 run.py 的任何行为，只为验证
-「玻璃 + 3D + 热更新」这套视觉在这台机器上是否成立。
-
-用法：
-    .venv\\Scripts\\python.exe app/qml/prototype/main.py
-    ... --shot <路径>        启动后延迟截图再退出
-    ... --mag <倍数>         覆盖正交相机 magnification（标定用）
-    ... --pitch <角度>       覆盖相机俯角
-    ... --yaw <角度>         覆盖相机初始朝向
-
-热更新：监听本目录下所有 .qml / .js，保存后自动重载。
+Run ``python app/qml/prototype/main.py`` from the repository, or add
+``--shot .shots/home-3d.png`` to render once and exit. The production QML
+frontend is selected separately with ``python run.py --frontend qml``.
 """
 
 from __future__ import annotations
 
+import argparse
+import logging
+import math
+import os
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QFileSystemWatcher, QTimer, QUrl
-from PySide6.QtGui import QGuiApplication
+HERE = Path(__file__).resolve().parent
+REPOSITORY = HERE.parents[2]
+if str(REPOSITORY) not in sys.path:
+    sys.path.insert(0, str(REPOSITORY))
+
+# Python-defined QQuick3DGeometry must sync on the GUI thread: the threaded
+# render loop can wait for the Python GIL while the GUI thread waits for sync.
+os.environ.setdefault("QSG_RENDER_LOOP", "basic")
+os.environ.setdefault("QT_QUICK_CONTROLS_STYLE", "Basic")
+
+from PySide6.QtCore import QObject, QTimer, QUrl
+from PySide6.QtGui import QFont, QGuiApplication
 from PySide6.QtQml import QQmlApplicationEngine
 from PySide6.QtQuick import QQuickWindow, QSGRendererInterface
 
-HERE = Path(__file__).resolve().parent
+from app.qmlbridge.hot_reload import HotReloader
+from app.qmlbridge.asset_catalog import AssetCatalog
+from app.qmlbridge.floor_plan_controller import FloorPlanController
+from app.qmlbridge.scene_geometry import register_scene_types
 
 
-def _arg(name: str, default: str | None = None) -> str | None:
-    if name in sys.argv:
-        idx = sys.argv.index(name)
-        if idx + 1 < len(sys.argv):
-            return sys.argv[idx + 1]
-    return default
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--shot", type=Path, help="Save a PNG, then exit; no account or network")
+    parser.add_argument("--width", type=int, default=1400)
+    parser.add_argument("--height", type=int, default=920)
+    parser.add_argument("--mag", type=float, default=0)
+    parser.add_argument("--pitch", type=float, default=0)
+    parser.add_argument("--yaw", type=float, default=0)
+    parser.add_argument("--editor", action="store_true",
+                        help="Open the local floor-plan editor instead of the 3D preview")
+    parser.add_argument("--editor-mode", choices=("structure", "furniture"),
+                        default="structure",
+                        help="Select the editor's initial palette tab")
+    args = parser.parse_args(argv)
+    if args.width < 400 or args.height < 300:
+        parser.error("Preview dimensions must be at least 400 by 300")
+    if not all(math.isfinite(value) for value in (args.mag, args.pitch, args.yaw)):
+        parser.error("Camera parameters must be finite numbers")
+    if args.shot is not None:
+        args.shot = args.shot.resolve()
+        try:
+            args.shot.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            parser.error(f"Cannot create screenshot directory: {error}")
 
-
-def _watch_targets() -> list[str]:
-    files: list[str] = []
-    for pattern in ("*.qml", "*.js"):
-        files.extend(str(p) for p in HERE.rglob(pattern))
-    return files
-
-
-class HotReloader:
-    """QML 热重载：文件变化后清组件缓存并重设 source。
-
-    clearComponentCache 必须调用，否则引擎会继续用旧版本的组件定义，
-    表现为"保存了没反应"。
-    """
-
-    def __init__(self, engine: QQmlApplicationEngine, root_qml: Path) -> None:
-        self._engine = engine
-        self._root = root_qml
-        self._watcher = QFileSystemWatcher()
-        self._pending = QTimer()
-        self._pending.setSingleShot(True)
-        self._pending.setInterval(180)
-        self._pending.timeout.connect(self._reload)
-
-        self._watcher.fileChanged.connect(self._on_changed)
-        self._watcher.directoryChanged.connect(self._on_changed)
-        self.refresh_paths()
-
-    def refresh_paths(self) -> None:
-        watched = self._watcher.files() + self._watcher.directories()
-        if watched:
-            self._watcher.removePaths(watched)
-
-        dirs = {str(HERE)}
-        dirs.update(str(p) for p in HERE.rglob("*") if p.is_dir())
-        existing = [d for d in dirs if Path(d).is_dir()]
-        if existing:
-            self._watcher.addPaths(existing)
-
-        files = _watch_targets()
-        if files:
-            self._watcher.addPaths(files)
-
-    def _on_changed(self, _path: str) -> None:
-        self._pending.start()
-
-    def _reload(self) -> None:
-        print("[hot] reloading QML ...", flush=True)
-        self._engine.clearComponentCache()
-        self.refresh_paths()
-        self._engine.load(QUrl.fromLocalFile(str(self._root)))
-
-
-def main() -> int:
-    shot_path: Path | None = None
-    if "--shot" in sys.argv:
-        idx = sys.argv.index("--shot")
-        if idx + 1 < len(sys.argv):
-            shot_path = Path(sys.argv[idx + 1]).resolve()
-
-    mag = _arg("--mag")
-    pitch = _arg("--pitch")
-    yaw = _arg("--yaw")
-
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
     QQuickWindow.setGraphicsApi(QSGRendererInterface.GraphicsApi.Direct3D11)
-
-    app = QGuiApplication(sys.argv)
-    app.setApplicationName("MiHome-3D-Prototype")
-
+    app = QGuiApplication([sys.argv[0]])
+    app.setApplicationName("MiHome-3D-Preview")
+    font = QFont("Microsoft YaHei UI", 9)
+    font.setHintingPreference(QFont.PreferNoHinting)
+    app.setFont(font)
+    register_scene_types()
     engine = QQmlApplicationEngine()
+    asset_catalog = AssetCatalog(engine)
+    floor_plan_controller = FloorPlanController(parent=engine)
+    engine.rootContext().setContextProperty("SceneAssets", asset_catalog)
+    engine.rootContext().setContextProperty("FloorPlanStore", floor_plan_controller)
+    engine.setInitialProperties({
+        "width": args.width, "height": args.height,
+        "minimumWidth": 400, "minimumHeight": 300,
+        "magOverride": args.mag, "camPitchOverride": args.pitch,
+        "camYawOverride": args.yaw, "editorOpen": args.editor,
+        "editorMode": args.editor_mode,
+    })
+    warnings: list[str] = []
+    engine.warnings.connect(lambda errors: warnings.extend(error.toString() for error in errors))
     root_qml = HERE / "main.qml"
     engine.load(QUrl.fromLocalFile(str(root_qml)))
-
     if not engine.rootObjects():
-        print("[fatal] QML 加载失败", file=sys.stderr)
+        print("[fatal] QML preview failed to load", file=sys.stderr)
         return 1
-
     window = engine.rootObjects()[0]
+    exit_code = 0
+    if args.shot is not None:
+        shot_path = args.shot.resolve()
+        grab_attempts = 0
 
-    # 标定参数：写到 QML 根 Window 上，再由 main.qml 转发给场景
-    props: dict[str, float] = {}
-    if mag is not None:
-        props["magOverride"] = float(mag)
-    if pitch is not None:
-        props["camPitchOverride"] = float(pitch)
-    if yaw is not None:
-        props["camYawOverride"] = float(yaw)
-    for key, val in props.items():
-        window.setProperty(key, val)
-        print(f"[calib] {key} = {val}", flush=True)
+        def grab() -> None:
+            nonlocal exit_code, grab_attempts
+            furniture = [node for node in window.findChildren(QObject)
+                         if node.metaObject().indexOfProperty("usingAsset") >= 0]
+            pending = [node for node in furniture if node.property("preferAsset")
+                       and node.property("hasSource") and not node.property("usingAsset")
+                       and not node.property("assetError")]
+            if pending and grab_attempts < 40:
+                grab_attempts += 1
+                QTimer.singleShot(200, grab)
+                return
+            exit_code = 1
+            try:
+                loaded = sum(bool(node.property("usingAsset")) for node in furniture)
+                errors = [node.property("assetError") for node in furniture
+                          if node.property("assetError")]
+                print(f"[assets] loaded={loaded}/{len(furniture)} errors={errors}", flush=True)
+                image = window.grabWindow()
+                saved = not image.isNull() and image.save(str(shot_path))
+                exit_code = 0 if saved and not warnings and not pending and not errors else 1
+                print(f"[shot] {shot_path} saved={saved} {image.width()}x{image.height()}", flush=True)
+            except Exception:
+                logging.exception("Screenshot failed: %s", shot_path)
+            finally:
+                window.hide()
+                app.quit()
 
-    if shot_path is not None:
-        def _grab() -> None:
-            image = window.grabWindow()
-            shot_path.parent.mkdir(parents=True, exist_ok=True)
-            ok = image.save(str(shot_path))
-            print(f"[shot] {shot_path} saved={ok} {image.width()}x{image.height()}",
-                  flush=True)
-            app.quit()
-
-        QTimer.singleShot(2200, _grab)
+        QTimer.singleShot(2200, grab)
     else:
-        HotReloader(engine, root_qml)
-        print("[hot] watching app/qml/prototype — 保存 .qml 即生效", flush=True)
+        app._qml_hot_reloader = HotReloader(engine, root_qml)
+        print("[hot] Watching prototype and shared scene components", flush=True)
 
-    return app.exec()
+    result = app.exec()
+    return result or exit_code
 
 
 if __name__ == "__main__":

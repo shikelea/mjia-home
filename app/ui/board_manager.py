@@ -14,7 +14,7 @@
 也会保留这些调整；点「保存」只决定设备/场景清单是否写入。
 """
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import Qt, Signal, QTimer, QSignalBlocker
 from PySide6.QtGui import QColor, QFont
 from PySide6.QtWidgets import (
     QColorDialog,
@@ -35,6 +35,7 @@ from app.core import board_store
 from app.core.models import DeviceInfo
 from app.ui.check_box import SiCheckBox
 from app.ui.overlay_dialog import OverlayDialog
+from app.ui.persistence import persist
 from app.ui.room_filter import (
     apply_room_combo_theme,
     make_room_combo,
@@ -78,9 +79,14 @@ class BoardManagerDialog(OverlayDialog):
     def __init__(self, devices: list[DeviceInfo], parent=None, scenes=None):
         # 与托盘管理同款观感：铺满窗口的可拖拽面板，无遮罩
         super().__init__(parent, overlay=False)
-        self.setWindowTitle("管理桌面挂件")
+        self.setWindowTitle("管理桌面组件")
         # 当前选中的底色：None=跟随主题。色块与取色器共用这一个状态
         self._bg: str | None = board_store.get_bg()
+        self._opacity_dirty = False
+        self._preference_timer = QTimer(self)
+        self._preference_timer.setSingleShot(True)
+        self._preference_timer.setInterval(250)
+        self._preference_timer.timeout.connect(self.flush_preferences)
         # 可添加的场景：调用方传入（主窗口缓存/在线拉的）；None 表示暂无
         self._scenes_available: list[dict] = list(scenes or [])
         # 场景行在 _rows/_checks 里的 key 前缀，避免与设备 did 冲突
@@ -113,7 +119,7 @@ class BoardManagerDialog(OverlayDialog):
         header = QHBoxLayout(title_bar)
         header.setContentsMargins(4, 2, 4, 2)
         header.setSpacing(8)
-        header_title = QLabel("管理桌面挂件")
+        header_title = QLabel("管理桌面组件")
         header_title.setFont(QFont("Microsoft YaHei UI", 12, QFont.Weight.DemiBold))
         header_title.setStyleSheet(
             f"color: {SiColors.TEXT_PRIMARY}; background: transparent;")
@@ -200,7 +206,7 @@ class BoardManagerDialog(OverlayDialog):
         box.setSpacing(8)
 
         self._subtitle = QLabel(
-            "勾选设备加入挂件；顺序可直接在挂件面板上按住卡片拖动调整")
+            "勾选设备加入桌面组件；顺序可直接在桌面组件上按住卡片拖动调整")
         self._subtitle.setWordWrap(True)
         self._subtitle.setStyleSheet(
             f"color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 9pt;")
@@ -243,7 +249,7 @@ class BoardManagerDialog(OverlayDialog):
         box.setSpacing(8)
 
         self._scene_subtitle = QLabel(
-            "勾选场景加入挂件；顺序与设备一致，直接在工作台面板上拖动卡片调整")
+            "勾选场景加入桌面组件；顺序与设备一致，直接在桌面组件上按住卡片拖动调整")
         self._scene_subtitle.setWordWrap(True)
         self._scene_subtitle.setStyleSheet(
             f"color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 9pt;")
@@ -291,7 +297,7 @@ class BoardManagerDialog(OverlayDialog):
         box.addWidget(self._make_lock_section())
         # 本页所有改动都即时生效，容易让人以为要按「保存」——
         # 一句话说清「保存」只管设备清单
-        self._style_hint = QLabel("以上改动点击即生效，无需点「保存」；「保存」只保存挂件内容")
+        self._style_hint = QLabel("以上改动点击即生效，无需点「保存」；「保存」只保存桌面组件里的设备和场景")
         self._style_hint.setWordWrap(True)
         self._style_hint.setStyleSheet(
             f"color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 8pt;")
@@ -365,6 +371,26 @@ class BoardManagerDialog(OverlayDialog):
                 self._add_scene_row(scene, False)
                 placed.add(scene["scene_id"])
         self._scene_list_lay.addStretch(1)
+
+    def add_available_scenes(self, scenes: list[dict]) -> None:
+        """后台拉到的场景清单：补上尚未列出的场景（未勾选），已有行不动。
+
+        打开对话框时不在界面线程同步请求云端；场景晚到时由主窗口调用。
+        """
+        known = set(self._scene_keys)
+        fresh = [s for s in scenes
+                 if s.get("scene_id") and str(s["scene_id"]) not in known]
+        if not fresh:
+            return
+        self._scenes_available.extend(fresh)
+        # 新行要排在末尾的弹簧之前
+        last = self._scene_list_lay.count() - 1
+        if last >= 0 and self._scene_list_lay.itemAt(last).spacerItem() is not None:
+            self._scene_list_lay.takeAt(last)
+        for scene in sorted(fresh, key=lambda s: s.get("name", "")):
+            self._add_scene_row(scene, False)
+        self._scene_list_lay.addStretch(1)
+        self._apply_scene_filter(self._scene_search.text())
 
     def _make_row_base(self) -> tuple[QFrame, QHBoxLayout]:
         """两页共用的行外壳：撑满视口宽度，右侧只留一点点边距。"""
@@ -505,8 +531,9 @@ class BoardManagerDialog(OverlayDialog):
         return box
 
     def _set_columns(self, value: int) -> None:
+        if not persist(self, board_store.set_columns, value):
+            return
         self._columns = value
-        board_store.set_columns(value)
         self._refresh_columns_ui()
         self.columns_preview.emit(self._columns)
 
@@ -558,16 +585,35 @@ class BoardManagerDialog(OverlayDialog):
         self._opacity_slider.setValue(round(value * 100))
         self._opacity_slider.setCursor(Qt.CursorShape.PointingHandCursor)
         self._opacity_slider.valueChanged.connect(self._on_opacity_changed)
+        self._opacity_slider.sliderReleased.connect(self.flush_preferences)
         lay.addWidget(self._opacity_slider)
         self._refresh_opacity_hint(self._opacity_slider.value())
         return box
 
     def _on_opacity_changed(self, value: int) -> None:
         self._refresh_opacity_hint(value)
-        # 落盘由对话框负责（与列数一致），预览信号只驱动挂件窗口，
-        # 这样即使挂件创建失败/已隐藏，透明度的设置也不会丢
-        board_store.set_opacity(value / 100.0)
+        self._opacity_dirty = True
+        self._preference_timer.start()
         self.opacity_preview.emit(value / 100.0)
+
+    def flush_preferences(self) -> bool:
+        self._preference_timer.stop()
+        if not self._opacity_dirty:
+            return True
+        self._opacity_dirty = False
+        if persist(self, board_store.set_opacity, self.opacity()):
+            return True
+        value = round(board_store.get_opacity() * 100)
+        with QSignalBlocker(self._opacity_slider):
+            self._opacity_slider.setValue(value)
+        self._refresh_opacity_hint(value)
+        self.opacity_preview.emit(value / 100.0)
+        return False
+
+    def done(self, result) -> None:
+        if not self.flush_preferences() and result == self.DialogCode.Accepted:
+            return
+        super().done(result)
 
     def _refresh_opacity_hint(self, value: int) -> None:
         self._opacity_hint.setText(
@@ -617,7 +663,7 @@ class BoardManagerDialog(OverlayDialog):
         # 控件行 1：跟随主题 / 自定义
         self._bg_chips: list[QPushButton] = []
         # 索引 0 固定是「跟随主题」：refresh 时按它判断当前是否为自动模式
-        auto = self._make_text_chip("跟随主题", "深浅色主题切换时挂件自动适配")
+        auto = self._make_text_chip("跟随主题", "深浅色主题切换时桌面组件自动适配")
         auto.clicked.connect(lambda: self._choose_bg(None))
         self._bg_chips.append(auto)
         custom = self._make_text_chip("自定义颜色", "打开取色器，选任意颜色")
@@ -674,14 +720,16 @@ class BoardManagerDialog(OverlayDialog):
 
     def _choose_bg(self, color: str | None) -> None:
         """选中某个底色：立刻落盘并预览到真实挂件窗口。"""
+        if not persist(self, board_store.set_bg, color):
+            self._refresh_bg_ui()
+            return
         self._bg = color
-        board_store.set_bg(color)
         self._refresh_bg_ui()
         self.background_preview.emit(color)
 
     def _choose_custom_bg(self) -> None:
         initial = QColor(self._bg) if self._bg else QColor(SiColors.WINDOW_BG)
-        picked = QColorDialog.getColor(initial, self, "选择挂件背景色")
+        picked = QColorDialog.getColor(initial, self, "选择桌面组件背景色")
         if picked.isValid():
             self._choose_bg(picked.name())
 
@@ -717,24 +765,30 @@ class BoardManagerDialog(OverlayDialog):
     def _make_lock_section(self) -> QWidget:
         """锁定：隐藏标题栏、禁止拖动、形态固定（解锁入口在挂件上/右键/托盘）。"""
         box, lay = self._make_section_box()
-        self._lock_check = SiCheckBox("锁定挂件（隐藏标题栏、固定位置）")
+        self._lock_check = SiCheckBox("锁定桌面组件（隐藏标题栏、固定位置）")
         self._lock_check.setChecked(board_store.get_locked())
         self._lock_check.setToolTip(
-            "锁定后不能拖动、不能收起/展开；鼠标移到挂件上会浮出小锁，"
+            "锁定后不能拖动、不能收起/展开；鼠标移到桌面组件上会浮出小锁，"
             "右键菜单与托盘菜单里也能解锁")
         self._lock_check.toggled.connect(self._on_lock_toggled)
         lay.addWidget(self._lock_check)
         return box
 
     def _on_lock_toggled(self, checked: bool) -> None:
-        board_store.set_locked(checked)
+        if not persist(self, board_store.set_locked, checked):
+            with QSignalBlocker(self._lock_check):
+                self._lock_check.setChecked(board_store.get_locked())
+            return
         self.lock_preview.emit(bool(checked))
 
     def locked(self) -> bool:
         return self._lock_check.isChecked()
 
     def _on_topmost_toggled(self, checked: bool) -> None:
-        board_store.set_topmost(checked)
+        if not persist(self, board_store.set_topmost, checked):
+            with QSignalBlocker(self._topmost_check):
+                self._topmost_check.setChecked(board_store.get_topmost())
+            return
         self.topmost_preview.emit(bool(checked))
 
     def topmost(self) -> bool:

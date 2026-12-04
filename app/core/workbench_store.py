@@ -21,8 +21,10 @@ def _empty() -> dict:
 
 
 def _read_raw() -> dict:
-    raw = _json_store.read_json(_json_store.data_file(_FILENAME), _empty())
+    path = _json_store.data_file(_FILENAME)
+    raw = _json_store.read_json(path, _empty())
     if raw.get("version") != _VERSION or not isinstance(raw.get("devices"), dict):
+        _json_store.quarantine(path, f"版本或结构不符（version={raw.get('version')!r}）")
         return _empty()
     return raw
 
@@ -40,12 +42,14 @@ def load(did: str) -> list[str] | None:
     return None
 
 
+@_json_store.synchronized(_FILENAME)
 def save(did: str, keys: list[str]) -> None:
     raw = _read_raw()
     raw["devices"][str(did)] = list(keys)
     _write_raw(raw)
 
 
+@_json_store.synchronized(_FILENAME)
 def remove_device(did: str) -> None:
     raw = _read_raw()
     if str(did) in raw["devices"]:

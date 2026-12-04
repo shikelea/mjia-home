@@ -1,0 +1,22 @@
+# Tested Windows CPython 3.13 dependency baseline (2026-11-28).
+# No local paths or user data. Upgrade with isolated GUI and wheel checks.
+certifi==2026.11.20
+charset-normalizer==3.5.3
+colorama==0.4.6
+idna==3.20
+mijiaapi==5.0.0
+numpy==2.5.5
+packaging==26.4
+pillow==13.0.0
+pycryptodome==4.6.0
+pyside6-addons==6.12.0
+pyside6-essentials==6.12.0
+qrcode==8.2
+qtawesome==1.4.2
+qtpy==2.4.3
+requests==2.34.2
+shiboken6==6.12.0
+typing-extensions==4.16.0
+tzdata==2026.6
+tzlocal==5.4.5
+urllib3==2.8.0

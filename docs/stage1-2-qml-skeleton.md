@@ -56,9 +56,11 @@ QML 全部绑定重算`。玻璃拟态常量（半透白、描边、圆角）作
 
 ### 5. `apply_theme` 兼容 QGuiApplication
 
-QML 前端用 `QGuiApplication`，没有 `setStyleSheet` / `QToolTip`。
-`apply_theme` 加了 `hasattr(app, "setStyleSheet")` 守卫，只做调色板部分。
-不改这一处会每次启动在 debug.log 里留一条 `AttributeError`。
+本阶段的 QML 前端使用 `QGuiApplication`，没有 `setStyleSheet` / `QToolTip`。
+`apply_theme` 加了 `hasattr(app, "setStyleSheet")` 守卫，纯 QGui 环境只做调色板部分，
+避免每次启动在 debug.log 中留下 `AttributeError`。
+2026-11-29 接入基础托盘后，生产入口改用 Python 的 `QApplication` 支持原生菜单，
+主界面仍为 QtQuick/Basic；上述守卫继续兼容纯 QGui 测试。当前边界见[阶段 6](stage6-qml-board.md)。
 
 ## 验收
 
@@ -91,6 +93,7 @@ QML 前端用 `QGuiApplication`，没有 `setStyleSheet` / `QToolTip`。
 当前 `DeviceGrid` 用 `Flow`，宽度不足时自动换到第二行。阶段 3 改成 `GridView`
 并加房间筛选后，这个行为要重新确认。
 
-## 下一阶段
+## 后续进度
 
-阶段 3：设备网格 + 完整卡片（离线灰置、温湿度外显值、图标 provider、房间筛选、拖拽排序）。
+阶段 3 的设备网格、完整卡片、离线状态、外显值、图标、房间筛选和拖拽排序已完成，
+详情见 [阶段 3：设备网格 + 完整卡片](stage3-device-grid.md)。

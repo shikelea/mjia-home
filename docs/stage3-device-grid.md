@@ -54,6 +54,6 @@ QML 组件在 context property 注入前被预热时会报 `Cannot read property
 不影响最终渲染，但会刷日志。`Connections` 加 `ignoreUnknownSignals: true` 可消掉
 信号那条；属性访问的警告目前没消，是 Qt 的加载时序，暂时接受。
 
-## 下一阶段
+## 后续进度
 
-阶段 4：动态控件工厂——点击设备打开详情，按 spec 生成开关 / 滑块 / 下拉。
+阶段 4 的详情抽屉和动态属性控件已完成，见 [阶段 4：动态控件工厂](stage4-control-factory.md)。

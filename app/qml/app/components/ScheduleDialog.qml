@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import "."
+import "../../icons"
 
 // 定时任务管理对话框：列表（启停开关 + 删除）+ 新增行（设备 / 时刻 / 开关）。
 // 镜像 schedule_dialog.py 的语义：
@@ -92,23 +93,15 @@ ModalDialog {
             }
 
             // 启停开关
-            Rectangle {
+            Toggle {
+                objectName: "scheduleEnabled_" + ruleRow.modelData.id
                 anchors.right: delBtn.left
                 anchors.rightMargin: 10
-                anchors.verticalCenter: parent.verticalCenter
-                width: 40; height: 22; radius: 11
-                color: ruleRow.modelData.enabled ? Theme.accent : Theme.panelBorder
-                Rectangle {
-                    width: 18; height: 18; radius: 9
-                    anchors.verticalCenter: parent.verticalCenter
-                    x: ruleRow.modelData.enabled ? parent.width - 20 : 2
-                    color: "#ffffff"
-                    Behavior on x { NumberAnimation { duration: 120 } }
-                }
-                TapHandler {
-                    onTapped: App.set_schedule_enabled(
-                        ruleRow.modelData.id, !ruleRow.modelData.enabled)
-                }
+                width: 40; height: 22
+                checked: ruleRow.modelData.enabled
+                label: "启用规则：" + ruleRow.modelData.time + " "
+                       + (ruleRow.modelData.action === "on" ? "打开" : "关闭") + ruleRow.modelData.device
+                onToggled: value => App.set_schedule_enabled(ruleRow.modelData.id, value)
             }
 
             // 删除
@@ -119,11 +112,22 @@ ModalDialog {
                 anchors.verticalCenter: parent.verticalCenter
                 width: 26; height: 26; radius: 13
                 color: delHover.hovered ? Qt.rgba(0.8, 0.3, 0.3, 0.25) : "transparent"
-                Text {
+                activeFocusOnTab: true
+                Accessible.role: Accessible.Button
+                Accessible.name: "删除规则：" + ruleRow.modelData.time + " " + ruleRow.modelData.device
+                Accessible.onPressAction: App.remove_schedule(ruleRow.modelData.id)
+                Keys.onPressed: event => {
+                    if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                        App.remove_schedule(ruleRow.modelData.id)
+                        event.accepted = true
+                    }
+                }
+                FocusRing {}
+                AppIcon {
                     anchors.centerIn: parent
-                    text: "🗑"
+                    name: "delete"
                     color: Theme.panelTextDim
-                    font.pixelSize: 12
+                    width: 16; height: 16
                 }
                 HoverHandler { id: delHover }
                 TapHandler {
@@ -212,6 +216,16 @@ ModalDialog {
                 height: 32
                 radius: 8
                 color: dialog.newActionOn ? Theme.accent : Qt.rgba(0.4, 0.42, 0.5, 1)
+                activeFocusOnTab: true
+                Accessible.role: Accessible.Button
+                Accessible.name: "到点动作：" + (dialog.newActionOn ? "打开" : "关闭") + "，按下切换"
+                Accessible.onPressAction: dialog.newActionOn = !dialog.newActionOn
+                Keys.onPressed: event => {
+                    if (event.key === Qt.Key_Space || event.key === Qt.Key_Return || event.key === Qt.Key_Enter) {
+                        dialog.newActionOn = !dialog.newActionOn
+                        event.accepted = true
+                    }
+                }
                 Text {
                     anchors.centerIn: parent
                     text: dialog.newActionOn ? "打开" : "关闭"
@@ -219,6 +233,7 @@ ModalDialog {
                     font.pixelSize: 12
                 }
                 TapHandler { onTapped: dialog.newActionOn = !dialog.newActionOn }
+                FocusRing {}
             }
 
             ModalButton {

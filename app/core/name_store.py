@@ -28,6 +28,7 @@ def load() -> dict[str, str]:
             if isinstance(name, str) and name}
 
 
+@_json_store.synchronized(_FILENAME)
 def save(names: dict[str, str]) -> None:
     """整表覆盖写入；只传成功解析出的名字。"""
     _json_store.write_json(_json_store.data_file(_FILENAME), names)

@@ -54,7 +54,7 @@ def main() -> int:
     for name in ("prop_list", "action_list", "sleep_time"):
         if name not in device_init_source:
             failures.append(f"mijiaDevice.__init__: 未初始化 {name}")
-    # 共享设备路径在 service 层手工组装实例，依赖这些可写实例属性
+    # service 层按设备索引手工组装全部设备实例（_build_device），依赖这些可写实例属性
     for attr in ("api", "did", "model", "name", "prop_list", "action_list"):
         if f"self.{attr}" not in device_init_source:
             failures.append(f"mijiaDevice.__init__: 缺少实例属性 self.{attr}")
@@ -67,11 +67,18 @@ def main() -> int:
         if key not in action_source:
             failures.append(f"DevAction.__init__: 未读取字段 {key}")
 
-    # 上游行为假设：mijiaDevice(did=) 只查自有设备列表，共享设备由
-    # service 层自行组装（get_devices_list 结果不含 shared）
+    # 上游行为假设：get_devices_list 只含自有设备，共享设备另有接口，
+    # list_devices 把两者合并后建设备索引
     for name in ("get_devices_list", "get_shared_devices_list"):
         if name not in inspect.getsource(MijiaApiClass):
             failures.append(f"mijiaAPI: 缺少独立接口 {name}")
+    # service 层替换实例上的 _get_home_owner 以复用家庭列表；上游改名后
+    # 缓存静默失效（行为不变，只是每页、每次执行场景又要多拉一次家庭列表）
+    check(MijiaApiClass, "_get_home_owner", "mijiaAPI")
+    for name in ("_get_devices_list", "_get_scenes_list", "run_scene"):
+        method = getattr(MijiaApiClass, name, None)
+        if method is not None and "self._get_home_owner(" not in inspect.getsource(method):
+            failures.append(f"mijiaAPI.{name}: 不再经 _get_home_owner 查家庭所属 uid")
 
     # 异常体系（包顶层导出）
     for exc_name in ("LoginError", "DeviceGetError", "DeviceSetError",

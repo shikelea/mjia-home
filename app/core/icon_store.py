@@ -41,6 +41,7 @@ def load_urls() -> dict[str, str]:
     return {str(k): str(v) for k, v in icons.items() if isinstance(v, str) and v}
 
 
+@_json_store.synchronized(_FILENAME)
 def save_urls(urls: dict[str, str]) -> None:
     _json_store.write_json(
         _json_store.data_file(_FILENAME),

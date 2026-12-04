@@ -3,12 +3,10 @@
 # Copyright (C) 2026 MiHome-Windows contributors
 """托盘快捷窗口顶部的音箱控制栏。
 
-构成：音箱选择（下拉）→ 上一首 / 播放暂停 / 下一首 → 音量条。
+构成：音箱选择（下拉）→ 上一首 / 静音 / 下一首 → 音量条。
 下拉只列**在线**音箱：离线音箱点了也控制不了，混在列表里只会让人困惑；
 音响栏选的是**放歌的音箱**，与「语音指令发给哪台」是两个独立偏好。
 """
-
-import shiboken6
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (
@@ -22,6 +20,7 @@ from PySide6.QtWidgets import (
 
 import qtawesome as qta
 
+from app.audio_controller import SpeakerAudioController
 from app.core.jobs import JobExecutor
 from app.core.models import DeviceInfo
 from app.core.service import MijiaService
@@ -31,21 +30,15 @@ from app.ui.si_theme import PRIMARY_TEXT, SiColors, themed_combo
 class _TrayAudioBar(QFrame):
     """托盘顶部的音箱控制栏：选音箱 + 上一首/静音/下一首 + 音量条。"""
 
-    # 用户在下拉里换了要控制的音箱（由外层负责落盘偏好并刷新）
+    # 成功保存并切换目标后通知外层；业务状态由共享 presenter 管理。
     speaker_changed = Signal(str)
 
-    def __init__(self, service: MijiaService, jobs: JobExecutor, parent=None):
+    def __init__(self, service: MijiaService, jobs: JobExecutor, parent=None, *, commands=None):
         super().__init__(parent)
-        self._service = service
-        self._jobs = jobs
-        self._did: str | None = None
-        self._muted: bool | None = None
-        self._mute_name: str = "mute-2"
-        self._vol_name: str = "volume"
-        self._vol_min = 0
-        self._vol_max = 100
-        # 下拉内容签名：设备列表每 5 秒推一次，内容没变就不重建（否则会闪）
-        self._speaker_sig: tuple = ()
+        self.controller = SpeakerAudioController(service, jobs, self, commands=commands)
+        self._preview_version = -1
+        self._enabled_state = {}
+        self._render_version = -1
         self.setObjectName("audioBar")
         # 上用 SURFACE、下用 WINDOW_BG 的极轻渐变：整块从"贴纸"变成一块
         # 有厚度的卡片，比纯平底色耐看（用户反馈"太扁平"）
@@ -64,8 +57,13 @@ class _TrayAudioBar(QFrame):
         lay.addLayout(self._build_transport())
         lay.addLayout(self._build_volume())
 
-        self._volume: int | None = None
-        self._pending_volume: int | None = None
+        self._status = QLabel()
+        self._status.setWordWrap(True)
+        self._status.setStyleSheet(f"color: {SiColors.TEXT_SECONDARY}; background: transparent; font-size: 9pt;")
+        lay.addWidget(self._status)
+        self.controller.speakersChanged.connect(self._sync_speakers)
+        self.controller.stateChanged.connect(self._sync_state)
+        self._sync_state()
 
     def sizeHint(self) -> QSize:  # noqa: N802
         """补上 QSS 圆角边框的 2px。
@@ -105,7 +103,7 @@ class _TrayAudioBar(QFrame):
         return row
 
     def _build_transport(self) -> QHBoxLayout:
-        """中间：上一首 / 播放暂停（强调色圆形）/ 下一首。"""
+        """中间：上一首 / 静音（强调色圆形）/ 下一首。"""
         row = QHBoxLayout()
         row.setSpacing(16)
         row.addStretch(1)
@@ -115,7 +113,7 @@ class _TrayAudioBar(QFrame):
         row.addWidget(self._btn_prev)
 
         self._btn_play = self._make_transport_button(
-            "mdi.play", "播放", self._on_toggle_mute, accent=True)
+            "mdi.volume-off", "静音", self.controller.toggle_mute, accent=True)
         row.addWidget(self._btn_play)
 
         self._btn_next = self._make_transport_button(
@@ -208,294 +206,82 @@ class _TrayAudioBar(QFrame):
         row.addWidget(self._vol_label)
         return row
 
-    # ---------- 对外：托盘刷新时调用 ----------
+    def set_devices(self, devices: list[DeviceInfo]) -> None:
+        self.controller.set_devices(devices)
 
-    def set_speakers(self, speakers: list[DeviceInfo]) -> None:
-        """填充下拉（调用方只传在线音箱，顺序即展示顺序）。"""
-        sig = tuple((d.did, f"{d.name} · {d.room_name}") for d in speakers)
-        if sig == self._speaker_sig:
-            return
-        self._speaker_sig = sig
+    def showEvent(self, event) -> None:  # noqa: N802
+        super().showEvent(event)
+        self.controller.set_active(True)
+
+    def hideEvent(self, event) -> None:  # noqa: N802
+        self.controller.set_active(False)
+        super().hideEvent(event)
+
+    def _sync_speakers(self) -> None:
         self._speaker_combo.blockSignals(True)
         try:
             self._speaker_combo.clear()
-            for did, label in sig:
-                self._speaker_combo.addItem(label, did)
+            for speaker in self.controller.speakers:
+                self._speaker_combo.addItem(speaker["label"], speaker["did"])
         finally:
             self._speaker_combo.blockSignals(False)
+        self._sync_state()
 
-    def set_speaker(self, did: str | None) -> None:
-        if not did:
-            self._did = None
-            self.hide()
-            return
-        self._sync_combo(did)
-        if did == self._did:
-            # 同一设备，仅刷新可见性
-            self.setVisible(True)
-            return
-        self._did = did
-        self.setVisible(True)
-        self._set_enabled(False)
-        self._vol_label.setText("…")
-        self._slider.setEnabled(False)
-        # 拉取音量范围与当前值
-        self._jobs.submit(self._fetch_state, on_success=self._apply_state,
-                          on_error=self._on_fetch_error)
-
-    def _sync_combo(self, did: str) -> None:
-        idx = self._speaker_combo.findData(did)
-        if idx < 0 or idx == self._speaker_combo.currentIndex():
-            return
+    def _sync_state(self) -> None:
+        state = self.controller
         self._speaker_combo.blockSignals(True)
+        self._slider.blockSignals(True)
         try:
-            self._speaker_combo.setCurrentIndex(idx)
+            self._speaker_combo.setCurrentIndex(self._speaker_combo.findData(state.selectedDid))
+            self._slider.setRange(round(state.minimum), round(state.maximum))
+            self._slider.setSingleStep(max(1, round(state.step)))
+            self._slider.setValue(round(state.volume if state.volume is not None else state.minimum))
         finally:
             self._speaker_combo.blockSignals(False)
+            self._slider.blockSignals(False)
+        for control, enabled in ((self._slider, state.canVolume), (self._btn_prev, state.canPrevious),
+                                 (self._btn_next, state.canNext), (self._btn_play, state.canMute)):
+            # Accessibility may intentionally keep a busy focused control
+            # enabled. Do not undo that guard on unrelated state notifications.
+            if self._render_version != state.targetVersion or self._enabled_state.get(control) != enabled:
+                control.setEnabled(enabled)
+            self._enabled_state[control] = enabled
+        self._render_version = state.targetVersion
+        self._vol_label.setText("…" if state.loading else state.volumeText)
+        self._btn_play.setToolTip("取消静音" if state.muted else "静音")
+        self._btn_play.setIcon(qta.icon("mdi.volume-high" if state.muted else "mdi.volume-off", color=PRIMARY_TEXT))
+        self._status.setText(state.error or ("正在读取音箱状态…" if state.loading else "静音不改变播放进度"))
+        self._refresh_vol_icon(state.volume)
+        self.setVisible(state.available)
 
     def _on_combo_changed(self, index: int) -> None:
         did = self._speaker_combo.itemData(index)
-        if not did or did == self._did:
-            return
-        self.speaker_changed.emit(str(did))
+        if did and did != self.controller.selectedDid and self.controller.select_speaker(str(did)):
+            self.speaker_changed.emit(str(did))
 
-    # ---------- 状态 ----------
-
-    def _fetch_state(self):
-        # 后台线程：先拿 spec 范围，再批量读值
-        did = self._did
-        if not did:
-            return None
-        # 取 volume/mute 的范围与可读性；device_detail 会走 spec 缓存
-        try:
-            detail = self._service.device_detail(did)
-        except Exception:
-            # 拿不到 detail 仍尝试直接读值
-            detail = None
-
-        vol_range = (0, 100, 1)
-        mute_name = "mute-2"
-        vol_name = "volume"
-        if detail is not None:
-            # 不能在命中 mute-2 时 break：若它在 spec 里排在 volume
-            # 前面，音量范围将永远读不到
-            mute_2_found = False
-            for p in detail.props:
-                if p.name == "volume" and p.range:
-                    vol_range = p.range
-                    vol_name = p.name
-                if p.name == "mute-2":
-                    mute_2_found = True
-            # 未命中 mute-2，找首个非 mute-4 的 mute（排除麦克风）
-            if not mute_2_found:
-                for p in detail.props:
-                    if p.name.startswith("mute") and p.writable and p.name != "mute-4":
-                        mute_name = p.name
-                        break
-
-        # 批量读当前值
-        try:
-            vals = self._service.read_props(did, [vol_name, mute_name])
-        except Exception:
-            vals = {vol_name: None, mute_name: None}
-
-        return {
-            "vol_range": vol_range,
-            "vol_name": vol_name,
-            "mute_name": mute_name,
-            "vals": vals,
-        }
-
-    def _apply_state(self, data) -> None:
-        if not shiboken6.isValid(self) or data is None:
-            return
-        if self._did is None:
-            return
-        vol_range = data.get("vol_range", (0, 100, 1))
-        self._vol_min, self._vol_max = int(vol_range[0]), int(vol_range[1])
-        self._mute_name = data.get("mute_name", "mute-2")
-        self._vol_name = data.get("vol_name", "volume")
-        vals = data.get("vals", {})
-        vol_name = self._vol_name
-        mute_name = self._mute_name
-
-        vol = vals.get(vol_name)
-        mute = vals.get(mute_name)
-
-        # 设滑块范围
-        self._slider.blockSignals(True)
-        try:
-            self._slider.setRange(self._vol_min, self._vol_max)
-            if isinstance(vol, (int, float)):
-                self._slider.setValue(int(vol))
-                self._vol_label.setText(str(int(vol)))
-                self._volume = int(vol)
-            else:
-                self._vol_label.setText("—")
-        finally:
-            self._slider.blockSignals(False)
-
-        if isinstance(mute, bool):
-            self._muted = mute
-        elif isinstance(mute, int):
-            self._muted = bool(mute)
+    def _refresh_vol_icon(self, volume) -> None:
+        if self.controller.muted:
+            icon = "mdi.volume-off"
+        elif volume is None:
+            icon = "mdi.volume-medium"
+        elif volume <= 0:
+            icon = "mdi.volume-mute"
         else:
-            self._muted = None
+            fraction = (volume - self.controller.minimum) / (self.controller.maximum - self.controller.minimum)
+            icon = "mdi.volume-low" if fraction < 0.34 else "mdi.volume-medium" if fraction < 0.67 else "mdi.volume-high"
+        self._vol_icon.setPixmap(qta.icon(icon, color=SiColors.TEXT_SECONDARY).pixmap(16, 16))
 
-        self._refresh_vol_icon(self._volume)
-        self._refresh_play_style()
-        self._set_enabled(True)
-
-    def _on_fetch_error(self, err: Exception) -> None:
-        if not shiboken6.isValid(self):
-            return
-        self._vol_label.setText("—")
-        self._set_enabled(self._did is not None)
-
-    def _set_enabled(self, enabled: bool) -> None:
-        self._btn_prev.setEnabled(enabled)
-        self._btn_next.setEnabled(enabled)
-        self._btn_play.setEnabled(enabled)
-        self._slider.setEnabled(enabled)
-
-    def _refresh_vol_icon(self, vol: int | None) -> None:
-        """音量图标随音量档位变化（静音时打叉），比固定喇叭更直观。"""
-        if self._muted:
-            name, color = "mdi.volume-off", SiColors.ICON_MUTED
-        elif vol is None:
-            name, color = "mdi.volume-medium", SiColors.ICON_MUTED
-        elif vol <= 0:
-            name, color = "mdi.volume-mute", SiColors.ICON_MUTED
-        elif vol < 34:
-            name, color = "mdi.volume-low", SiColors.TEXT_SECONDARY
-        elif vol < 67:
-            name, color = "mdi.volume-medium", SiColors.TEXT_SECONDARY
-        else:
-            name, color = "mdi.volume-high", SiColors.TEXT_SECONDARY
-        self._vol_icon.setPixmap(qta.icon(name, color=color).pixmap(16, 16))
-
-    def _refresh_play_style(self) -> None:
-        # 按钮点击切换静音：已静音显示「播放」（点击恢复），未静音
-        # 显示「暂停」（点击静音），tooltip 与图标指向同一动作。
-        # 强调色圆底配白色图标（与主按钮白字同一套语汇）。
-        color = PRIMARY_TEXT if self._btn_play._accent else SiColors.TEXT_PRIMARY
-        if self._muted:
-            self._btn_play.setIcon(qta.icon("mdi.play", color=color))
-            self._btn_play.setToolTip("播放")
-        else:
-            self._btn_play.setIcon(qta.icon("mdi.pause", color=color))
-            self._btn_play.setToolTip("暂停")
-
-    # ---------- 交互 ----------
-
-    def _on_slider_preview(self, v: int) -> None:
-        self._vol_label.setText(str(v))
-        self._refresh_vol_icon(v)
+    def _on_slider_preview(self, value: int) -> None:
+        self._preview_version = self.controller.targetVersion
+        self._vol_label.setText(str(value))
+        self._refresh_vol_icon(value)
 
     def _on_slider_commit(self) -> None:
-        if not self._did:
-            return
-        v = int(self._slider.value())
-        # 松手才下发，避免拖动连击
-        self._pending_volume = v
-        self._slider.setEnabled(False)
-        self._jobs.submit(
-            lambda v=v: self._service.write_prop(self._did, self._vol_name, v),
-            on_success=lambda _, v=v: self._on_volume_written(v),
-            on_error=self._on_volume_error,
-        )
-
-    def _on_volume_written(self, v: int) -> None:
-        if not shiboken6.isValid(self):
-            return
-        self._volume = v
-        self._pending_volume = None
-        self._slider.setEnabled(True)
-
-    def _on_volume_error(self, err: Exception) -> None:
-        if not shiboken6.isValid(self):
-            return
-        self._slider.setEnabled(True)
-        # 回滚为旧值
-        if self._volume is not None:
-            self._slider.blockSignals(True)
-            try:
-                self._slider.setValue(int(self._volume))
-                self._vol_label.setText(str(int(self._volume)))
-            finally:
-                self._slider.blockSignals(False)
-        from app.ui.toast import Toast
-        try:
-            Toast.info(self, f"音量设置失败：{err}", 2500)
-        except Exception:
-            pass
-
-    def _on_toggle_mute(self) -> None:
-        if not self._did:
-            return
-        # 若尚未读到状态，按切换为静音处理
-        cur = self._muted
-        new_val = not cur if isinstance(cur, bool) else True
-        self._btn_play.setEnabled(False)
-        did = self._did
-        mn = self._mute_name
-        self._jobs.submit(
-            lambda did=did, mn=mn, nv=new_val: self._service.write_prop(did, mn, nv),
-            on_success=lambda _, nv=new_val: self._on_mute_written(nv),
-            on_error=self._on_mute_error,
-        )
-
-    def _on_mute_written(self, new_val: bool) -> None:
-        if not shiboken6.isValid(self):
-            return
-        self._muted = new_val
-        self._refresh_vol_icon(self._volume)
-        self._refresh_play_style()
-        self._btn_play.setEnabled(True)
-
-    def _on_mute_error(self, err: Exception) -> None:
-        if not shiboken6.isValid(self):
-            return
-        self._btn_play.setEnabled(True)
-        from app.ui.toast import Toast
-        try:
-            Toast.info(self, f"静音切换失败：{err}", 2500)
-        except Exception:
-            pass
+        if self._preview_version == self.controller.targetVersion:
+            self.controller.set_volume(self._slider.value())
 
     def _on_prev(self) -> None:
-        if not self._did:
-            return
-        self._btn_prev.setEnabled(False)
-        did = self._did
-        self._jobs.submit(
-            lambda did=did: self._service.run_action(did, "previous"),
-            on_success=lambda _, b=self._btn_prev: self._on_action_ok(b),
-            on_error=lambda e, b=self._btn_prev: self._on_action_error(e, b),
-        )
+        self.controller.transport("previous")
 
     def _on_next(self) -> None:
-        if not self._did:
-            return
-        self._btn_next.setEnabled(False)
-        did = self._did
-        self._jobs.submit(
-            lambda did=did: self._service.run_action(did, "next"),
-            on_success=lambda _, b=self._btn_next: self._on_action_ok(b),
-            on_error=lambda e, b=self._btn_next: self._on_action_error(e, b),
-        )
-
-    def _on_action_ok(self, btn: QPushButton) -> None:
-        if not shiboken6.isValid(self):
-            return
-        btn.setEnabled(True)
-
-    def _on_action_error(self, err: Exception, btn: QPushButton) -> None:
-        if not shiboken6.isValid(btn):
-            return
-        btn.setEnabled(True)
-        from app.ui.toast import Toast
-        try:
-            Toast.info(self, f"操作失败：{err}", 2500)
-        except Exception:
-            pass
+        self.controller.transport("next")

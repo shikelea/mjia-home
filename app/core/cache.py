@@ -9,6 +9,7 @@
 """
 
 import json
+import logging
 
 from app.core import _json_store
 from app.core.models import DeviceInfo
@@ -20,7 +21,7 @@ from app.core.models import DeviceInfo
 #
 # 版本 2：DeviceInfo 增加 spec_type 字段（上游 5.x 起按规格 URN 拉 spec）；
 # 旧版缓存缺该字段会让"隐藏无功能设备"误判，直接作废重新拉取
-_CACHE_VERSION = 3
+_CACHE_VERSION = 4
 _FILENAME = "devices_cache.json"
 
 
@@ -47,7 +48,7 @@ def load() -> tuple[list[DeviceInfo], dict[str, bool | None], dict[str, str]] | 
         return None
     known_raw = raw.get("known_power")
     known: dict[str, bool | None] = {}
-    if isinstance(known_raw, dict):
+    if isinstance(known_raw, dict) and raw.get("version") == _CACHE_VERSION:
         for key, value in known_raw.items():
             if value in (True, False, None):
                 known[str(key)] = value
@@ -78,4 +79,7 @@ def save(
         "metrics": clean_metrics,
     }
     # 写失败不影响主流程，下次刷新会再次尝试
-    _json_store.write_json(_json_store.data_file(_FILENAME), data)
+    try:
+        _json_store.write_json(_json_store.data_file(_FILENAME), data)
+    except _json_store.PersistenceError:
+        logging.getLogger(__name__).warning("设备缓存保存失败，下次刷新重试")

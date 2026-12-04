@@ -1,153 +1,293 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""托盘音响控制栏回归测试。
-
-覆盖：音箱下拉只列传入的在线音箱、程序设置不回发信号、用户切换发一次信号、
-切歌/音量状态渲染（滑块范围、数值徽标、音量图标）、无音箱时整栏隐藏。
-
-不联网：状态渲染直接调 `_apply_state`，服务层只做占位。
-"""
+"""Offline shared audio policy, ordering, lifecycle and Widgets view contracts."""
 
 import os
-import sys
+from dataclasses import replace
+from types import SimpleNamespace
+from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
-
 from tests._isolate import isolate
-
 isolate()
 
+from PySide6.QtCore import QCoreApplication, QEvent
 from PySide6.QtWidgets import QApplication
+from shiboken6 import isValid
 
-app = QApplication([])
-
-from app.core.jobs import JobExecutor
-from app.core.models import DeviceInfo
-from app.core.service import MijiaService
+from app.audio_controller import SpeakerAudioController
+from app.core import settings_store
+from app.core.commands import DeviceCommandCoordinator
+from app.core.models import ActionInfo, DeviceDetail, DeviceInfo, PropInfo
+from app.core.speaker_audio import audio_capabilities, online_speakers, volume_value
 from app.ui.theme_service import apply_theme
 from app.ui.tray.audio_bar import _TrayAudioBar
+from tests.fakes import FakeJobs
 
+app = QApplication([])
 apply_theme("dark")
+DEVICES = [DeviceInfo("s1", "小爱音箱 Pro", "xiaomi.wifispeaker.lx06", "家", "卧室", True),
+           DeviceInfo("s2", "小爱触屏音箱", "xiaomi.wifispeaker.lx06", "家", "客厅", True),
+           DeviceInfo("off", "离线音箱", "xiaomi.wifispeaker.lx06", "家", "书房", False)]
+VOLUME = PropInfo("volume", "音量", "uint", True, True, (0, 60, 2))
+MUTE = PropInfo("mute-2", "输出静音", "bool", True, True)
+MIC = PropInfo("mute-4", "麦克风静音", "bool", True, True)
 
-svc = MijiaService()
-jobs = JobExecutor()
 
-speakers = [
-    DeviceInfo(did="s1", name="小爱音箱Pro", model="xiaomi.wifispeaker.lx06",
-               home_name="家", room_name="卧室", online=True),
-    DeviceInfo(did="s2", name="小爱触屏音箱", model="xiaomi.wifispeaker.lx06",
-               home_name="家", room_name="客厅", online=True),
-]
+class Service:
+    def __init__(self):
+        self.props = [MUTE, MIC, VOLUME]
+        self.actions = [ActionInfo("previous", "上一首"), ActionInfo("next", "下一首")]
+        self.values = {"s1": {"volume": 42, "mute-2": False}, "s2": {"volume": 24, "mute-2": True}}
+        self.reads, self.writes, self.runs = [], [], []
+        self.fail_write = self.fail_read = self.fail_detail = False
 
-bar = _TrayAudioBar(svc, jobs, None)
-bar.resize(320, bar.sizeHint().height())
-events: list[str] = []
-bar.speaker_changed.connect(events.append)
+    def device_detail(self, did):
+        self.reads.append((did, "spec"))
+        if self.fail_detail:
+            raise RuntimeError("规格不可用")
+        return DeviceDetail(did, "音箱", "test.wifispeaker", self.props, self.actions)
 
-# ---------- 1. 下拉内容 ----------
-bar.set_speakers(speakers)
-assert bar._speaker_combo.count() == 2
-assert bar._speaker_combo.itemText(0) == "小爱音箱Pro · 卧室"
-assert bar._speaker_combo.itemData(0) == "s1"
-print("1. 下拉列出传入的音箱 OK")
+    def read_props(self, did, names):
+        self.reads.append((did, tuple(names)))
+        if self.fail_read:
+            raise RuntimeError("离线")
+        return {n: self.values.get(did, {}).get(n) for n in names}
 
-# ---------- 2. 程序切换不发信号，用户切换发一次 ----------
-bar.set_speaker("s1")
-app.processEvents()
-assert bar._speaker_combo.currentData() == "s1", "程序设置未同步下拉选中项"
-assert bar.isVisible(), "选定音箱后整栏应显示"
-assert events == [], f"程序设置不应回发信号: {events}"
+    def write_prop(self, did, name, value):
+        self.writes.append((did, name, value))
+        if self.fail_write:
+            raise RuntimeError("拒绝设置")
+        self.values[did][name] = value
 
-# 重复设置同一台：状态不重置（音量不闪回「…」）
-bar._vol_label.setText("42")
-bar.set_speaker("s1")
-app.processEvents()
-assert bar._vol_label.text() == "42", "同设备重复设置不应清空音量显示"
+    def run_action(self, did, name):
+        self.runs.append((did, name))
+        if self.fail_write:
+            raise RuntimeError("动作失败")
 
-# 模拟用户在下拉里换成另一台
-bar._speaker_combo.setCurrentIndex(1)
-app.processEvents()
-assert events == ["s2"], f"用户切换应只发一次信号: {events}"
-print("2. 程序设置静默 / 用户切换发信号 OK")
 
-# ---------- 3. 状态渲染：范围、徽标、音量图标 ----------
-bar._apply_state({
-    "vol_range": (0, 60, 1),
-    "vol_name": "volume",
-    "mute_name": "mute-2",
-    "vals": {"volume": 42, "mute-2": False},
-})
-app.processEvents()
-assert bar._slider.minimum() == 0 and bar._slider.maximum() == 60, \
-    f"滑块范围未按 spec 设置: {bar._slider.minimum()}~{bar._slider.maximum()}"
-assert bar._slider.value() == 42
-assert bar._vol_label.text() == "42", f"数值徽标未更新: {bar._vol_label.text()}"
-assert bar._btn_play.isEnabled() and bar._slider.isEnabled()
-assert bar._btn_play.toolTip() == "暂停", "未静音时按钮应是「暂停」"
+def fixture():
+    settings_store.set_default_speaker_did("")
+    settings_store.set_tray_audio_speaker_did("")
+    service, jobs, commands = Service(), FakeJobs(), DeviceCommandCoordinator()
+    audio = SpeakerAudioController(service, jobs, commands=commands)
+    audio.set_devices(DEVICES)
+    return SimpleNamespace(**locals())
 
-# 静音后按钮变「播放」，音量图标打叉
-bar._apply_state({
-    "vol_range": (0, 60, 1),
-    "vol_name": "volume",
-    "mute_name": "mute-2",
-    "vals": {"volume": 0, "mute-2": True},
-})
-assert bar._btn_play.toolTip() == "播放", "静音后按钮应是「播放」"
-icon = bar._vol_icon.pixmap()
-assert icon is not None and not icon.isNull(), "音量图标缺失"
-print("3. 音量范围 / 徽标 / 静音状态渲染 OK")
 
-# ---------- 3b. 主控圆钮尺寸 + 音量拇指是「主题色环 + 小白芯」 ----------
-assert bar._btn_play.width() == bar._btn_play.height() == 36, \
-    f"播放键圆形尺寸不符: {bar._btn_play.width()}px"
-assert bar._btn_play.width() > bar._btn_prev.width(), "播放键应比切歌键更突出"
-# 边框是 QSS 画的，sizeHint 必须补上 2px，否则圆钮会被上边框裁掉
-assert bar.sizeHint().height() >= bar._btn_play.height() + bar.layout().contentsMargins().top() \
-    + bar.layout().contentsMargins().bottom(), "音响栏高度不足，播放键会被裁切"
-_slider_qss = bar._slider.styleSheet()
-assert "border: 4px solid" in _slider_qss, "音量拇指白芯未收小（描边未加粗）"
-print("3b. 播放键尺寸 + 音量拇指白芯 OK")
+def dispose(f):
+    f.audio.shutdown()
+    f.audio.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
-# ---------- 4. 无音箱时隐藏 ----------
-bar.set_speaker(None)
-app.processEvents()
-assert bar.isHidden(), "没有在线音箱时应整栏隐藏"
-print("4. 无音箱隐藏 OK")
 
-# ---------- 5. 音响栏的偏好与语音指令的音箱互相独立 ----------
-from app.core import settings_store
-from app.ui.tray.quick_window import TrayQuickWindow
+def check_policy_and_preference():
+    f = fixture()
+    assert len(f.audio.speakers) == 2 and f.audio.selectedDid == "s1"
+    assert not f.jobs.tasks, "Hidden audio must not fetch specs or start polling"
+    assert not online_speakers([DEVICES[0], DEVICES[0]])
+    settings_store.set_default_speaker_did("s2")
+    f.audio.set_active(True)
+    f.jobs.drain()
+    assert f.audio.selectedDid == "s2" and f.audio.muted is True
+    assert f.audio.select_speaker("s1")
+    f.jobs.drain()
+    assert settings_store.get_default_speaker_did() == "s2"
+    assert settings_store.get_tray_audio_speaker_did() == "s1"
+    f.audio.set_devices([replace(DEVICES[0], online=False), DEVICES[1]])
+    f.jobs.drain()
+    assert f.audio.selectedDid == "s2" and settings_store.get_tray_audio_speaker_did() == "s1"
+    f.audio.set_devices(DEVICES)
+    f.jobs.drain()
+    assert f.audio.selectedDid == "s1"
+    with patch.object(settings_store, "set_tray_audio_speaker_did", side_effect=OSError("只读")):
+        assert not f.audio.select_speaker("s2")
+    assert f.audio.selectedDid == "s1" and "保存音箱选择失败" in f.audio.error
+    assert f.audio.select_speaker("s1") and not f.audio.error
+    assert not f.audio.select_speaker("off") and not f.audio.select_speaker("missing")
+    before = len(f.service.reads)
+    f.audio.set_devices(DEVICES)
+    f.audio.set_active(True)
+    assert not f.jobs.tasks and len(f.service.reads) == before
+    f.audio.set_active(False)
+    f.audio.set_active(True)
+    f.audio.refresh()
+    assert len(f.jobs.tasks) == 1, "Reopen/refresh must coalesce reads"
+    f.jobs.drain()
+    dispose(f)
 
-settings_store.set_default_speaker_did("")
-settings_store.set_tray_audio_speaker_did("")
-qw = TrayQuickWindow(svc, jobs, None)
-qw.set_devices(speakers, {})
-assert qw._pick_audio_speaker() is not None
-assert qw._pick_audio_speaker().did == "s1", "未设置时应落到第一台在线音箱"
 
-# 语音指令选了 s2，音响栏没选过 → 跟随语音（合理默认）
-settings_store.set_default_speaker_did("s2")
-assert qw._pick_audio_speaker().did == "s2"
+def check_capabilities_and_failures():
+    f = fixture()
+    caps = audio_capabilities(f.service.device_detail("s1"))
+    assert caps.mute is MUTE and caps.volume is VOLUME
+    assert audio_capabilities(replace(f.service.device_detail("s1"), props=[MIC])).mute is None
+    for limits in ((0, 0, 1), (0, 100, 0), (0, float("inf"), 1), (False, 100, 1), (0, 10, 0.5)):
+        detail = DeviceDetail("s1", "", "", [replace(VOLUME, range=limits)], [])
+        assert audio_capabilities(detail).volume is None
+    fractional = replace(VOLUME, type="float", range=(0.2, 1.1, 0.2))
+    assert volume_value(0.7, fractional) == 0.8
+    assert volume_value(1.1, fractional) == 1.0
+    for value in (True, float("nan"), float("inf"), -1, 61, "42"):
+        assert volume_value(value, VOLUME) is None
+    f.service.fail_detail = True
+    f.audio.set_active(True)
+    f.jobs.drain()
+    assert not f.audio.loading and not f.audio.canVolume and "规格" in f.audio.error
+    f.service.fail_detail = False
+    f.service.fail_read = True
+    f.audio.refresh()
+    f.jobs.drain()
+    assert f.audio.canPrevious and not f.audio.canMute and not f.audio.canVolume
+    assert "读取音频状态失败" in f.audio.error
+    f.service.fail_read = False
+    f.audio.refresh()
+    f.jobs.drain()
+    assert f.audio.canVolume and f.audio.canMute and f.audio.volume == 42
+    f.service.fail_write = True
+    f.audio.set_volume(48)
+    assert not f.audio.canVolume and f.audio.volume == 48
+    f.audio.set_volume(50)
+    assert len(f.jobs.tasks) == 1
+    f.jobs.drain()
+    assert f.audio.volume == 42 and f.audio.canVolume and "设置音量失败" in f.audio.error
+    f.audio.toggle_mute()
+    assert f.audio.muted is True
+    f.jobs.drain()
+    assert f.audio.muted is False and "切换静音失败" in f.audio.error
+    f.audio.transport("next")
+    f.audio.transport("next")
+    assert not f.audio.canNext and len(f.jobs.tasks) == 1
+    f.jobs.drain()
+    assert f.audio.canNext and "下一首失败" in f.audio.error
+    f.service.actions, f.service.props = [], [MIC]
+    f.audio.refresh()
+    f.jobs.drain()
+    assert "没有可用" in f.audio.error
+    f.audio.transport("previous")
+    f.audio.toggle_mute()
+    f.audio.set_volume(30)
+    assert not f.jobs.tasks
+    dispose(f)
 
-# 音响栏自己选 s1 → 与语音彻底分开
-settings_store.set_tray_audio_speaker_did("s1")
-assert qw._pick_audio_speaker().did == "s1"
-assert settings_store.get_default_speaker_did() == "s2", \
-    "音响栏的选择不应改写语音指令的音箱"
 
-# 用户在音响栏切换：只写音响栏偏好
-qw._on_audio_speaker_changed("s2")
-assert settings_store.get_tray_audio_speaker_did() == "s2"
-assert settings_store.get_default_speaker_did() == "s2"
+def check_ordering_and_targets():
+    f = fixture()
+    f.audio.set_active(True)
+    f.jobs.drain()
+    f.audio.refresh()
+    read, ok, _ = f.jobs.tasks.pop()
+    old_data = read()
+    f.audio.set_volume(48)
+    f.audio.toggle_mute()
+    f.jobs.drain()
+    ok(old_data)
+    assert f.audio.volume == 48 and f.audio.muted is True, (f.audio.volume, f.audio.muted, f.audio.error)
+    f.jobs.drain()
+    assert f.audio.volume == 48 and f.audio.muted is True
+    f.audio.set_volume(50)
+    assert f.audio.select_speaker("s2")
+    f.audio.refresh()
+    f.jobs.drain()
+    assert f.service.writes[-1] == ("s1", "volume", 50)
+    assert f.audio.volume == 24 and f.audio.muted is True
+    # Older completions cannot clear a newly selected target's busy state.
+    f.audio.set_volume(26)
+    old_write = f.jobs.tasks.pop(0)
+    f.audio.select_speaker("s1")
+    f.jobs.drain()
+    f.audio.set_volume(52)
+    old_write[1](old_write[0]())
+    assert not f.audio.canVolume and f.audio.volume == 52
+    f.jobs.drain()
+    assert f.audio.canVolume and f.audio.volume == 52
+    # A property write in another presenter invalidates only that property.
+    f.audio.refresh()
+    read, ok, _ = f.jobs.tasks.pop()
+    data = read()
+    f.commands.advance("s1", "volume")
+    f.service.values["s1"]["volume"] = 56
+    ok(data)
+    f.jobs.drain()
+    assert f.audio.volume == 56 and f.audio.muted is True
+    # Returning to a target with a pending command keeps it busy until completion.
+    f.audio.set_volume(58)
+    f.audio.select_speaker("s2")
+    f.audio.select_speaker("s1")
+    assert not f.audio.canVolume
+    f.jobs.drain()
+    assert f.audio.volume == 58 and f.audio.canVolume
+    dispose(f)
 
-# 所选音箱离线/被移除：只在本次回退，偏好保留（回来还能自动选中）
-settings_store.set_tray_audio_speaker_did("s_gone")
-settings_store.set_default_speaker_did("s2")
-assert qw._pick_audio_speaker().did == "s2", "离线偏好应回退到语音默认音箱"
-assert settings_store.get_tray_audio_speaker_did() == "s_gone", \
-    "回退不应清掉音响栏偏好"
-qw.deleteLater()
-app.processEvents()
-print("5. 音响栏偏好与语音音箱独立 OK")
 
-jobs.shutdown()
+def check_session_and_shutdown():
+    f = fixture()
+    f.audio.set_active(True)
+    f.jobs.drain()
+    f.audio.set_volume(44)
+    f.audio.transport("next")
+    f.audio.refresh()
+    old_tasks, f.jobs.tasks = f.jobs.tasks, []
+    before = len(f.service.reads)
+    f.audio.set_devices(DEVICES, ready=False)
+    f.audio.set_devices(DEVICES, ready=True)
+    f.jobs.drain()
+    for run, ok, _ in old_tasks:
+        ok(run())
+    assert not f.service.writes and not f.service.runs
+    assert len(f.service.reads) == before + 2, "Only the new session may read"
+    f.audio.set_volume(46)
+    f.audio.set_devices([DEVICES[1]])
+    f.jobs.drain()
+    assert not f.service.writes, "Removed targets cannot start queued commands"
+    f.audio.set_volume(30)
+    f.audio.shutdown()
+    f.audio.shutdown()
+    f.jobs.drain()
+    assert not f.service.writes and not f.audio.available
+    dispose(f)
+    # Destroying a presenter without explicit shutdown also fences workers.
+    f = fixture()
+    f.audio.set_active(True)
+    f.audio.deleteLater()
+    QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert not isValid(f.audio)
+    f.jobs.drain()
+    assert not f.service.reads
+
+
+def check_widgets_view():
+    f = fixture()
+    bar = _TrayAudioBar(f.service, f.jobs, commands=f.commands)
+    changed = []
+    bar.speaker_changed.connect(changed.append)
+    bar.set_devices(DEVICES)
+    app.processEvents()
+    f.jobs.drain()
+    assert bar.isVisible() and bar._speaker_combo.count() == 2
+    assert bar._slider.minimum() == 0 and bar._slider.maximum() == 60
+    assert bar._slider.singleStep() == 2 and bar._slider.value() == 42
+    assert bar._vol_label.text() == "42" and bar._btn_play.toolTip() == "静音"
+    bar._speaker_combo.setCurrentIndex(1)
+    f.jobs.drain()
+    assert changed == ["s2"] and bar._btn_play.toolTip() == "取消静音"
+    bar._slider.setValue(28)
+    bar._on_slider_commit()
+    f.jobs.drain()
+    assert f.service.writes == [("s2", "volume", 28)]
+    # A drag/key preview from A must not commit against B after a target change.
+    bar._slider.setValue(30)
+    bar.controller.select_speaker("s1")
+    f.jobs.drain()
+    bar._on_slider_commit()
+    assert len(f.service.writes) == 1 and not f.jobs.tasks
+    bar.set_devices([])
+    assert bar.isHidden()
+    bar.deleteLater()
+    dispose(f)
+
+
+for check in (check_policy_and_preference, check_capabilities_and_failures,
+              check_ordering_and_targets, check_session_and_shutdown, check_widgets_view):
+    check()
+    print(check.__name__, "PASS", flush=True)
 print("AUDIO REGRESSION ALL PASS")

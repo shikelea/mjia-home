@@ -1,0 +1,2638 @@
+{
+  "package": "Kenney Furniture Kit",
+  "version": "2.0",
+  "creator": "Kenney",
+  "source": "https://kenney.nl/assets/furniture-kit",
+  "downloaded": "2026-11-25",
+  "license": "CC0-1.0",
+  "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+  "model_format": "GLB (glTF 2.0 binary)",
+  "archive_sha256": "e67652d0932cee41683f74711c03d3e192a2af9979ef8e6b237711f5482d46b0",
+  "archive_filename": "furniture-kit.zip",
+  "bounds_space": "default-scene world coordinates, before Qt transforms",
+  "asset_count": 140,
+  "palette": {
+    "name": "MiHome blue grey",
+    "linear_rgb": {
+      "wood": [
+        0.39157248,
+        0.41788507,
+        0.5332764
+      ],
+      "woodDark": [
+        0.2663556,
+        0.31398871,
+        0.42326767
+      ],
+      "woodLight": [
+        0.4677838,
+        0.50888132,
+        0.59720179
+      ],
+      "carpet": [
+        0.33245154,
+        0.40197778,
+        0.5332764
+      ],
+      "carpetBlue": [
+        0.31398871,
+        0.40197778,
+        0.57112483
+      ],
+      "carpetWhite": [
+        0.56471151,
+        0.59720179,
+        0.68668531
+      ],
+      "carpetDark": [
+        0.27049779,
+        0.3277781,
+        0.44520119
+      ],
+      "metal": [
+        0.33716362,
+        0.42326767,
+        0.54572446
+      ],
+      "metalDark": [
+        0.1682694,
+        0.21223076,
+        0.31398871
+      ],
+      "metalLight": [
+        0.45641102,
+        0.52711513,
+        0.64447968
+      ],
+      "metalMedium": [
+        0.26225066,
+        0.31854678,
+        0.4286905
+      ],
+      "_defaultMat": [
+        0.56471151,
+        0.59720179,
+        0.68668531
+      ],
+      "glass": [
+        0.37626212,
+        0.48514994,
+        0.65837482
+      ],
+      "stone": [
+        0.40197778,
+        0.47932018,
+        0.61049557
+      ],
+      "plastic": [
+        0.44520119,
+        0.51491767,
+        0.63759687
+      ]
+    }
+  },
+  "models": [
+    {
+      "file": "bathroomCabinet.glb",
+      "bytes": 7216,
+      "sha256": "9db540227acaaedbbadc6a085f4a00460b73944e608afaad4770e53238a3b7f8",
+      "bounds": {
+        "min": [
+          0.2,
+          0.0,
+          -0.20999999
+        ],
+        "max": [
+          0.43000001,
+          0.39000002,
+          -0.08
+        ]
+      }
+    },
+    {
+      "file": "bathroomCabinetDrawer.glb",
+      "bytes": 34744,
+      "sha256": "f32d09c6dab20fe823d238310f75ce81f24e893a91c2078b12efd3f7fe6c6b10",
+      "bounds": {
+        "min": [
+          0.0,
+          0.05824186,
+          -0.44999999
+        ],
+        "max": [
+          0.43000001,
+          0.53000003,
+          -0.13
+        ]
+      }
+    },
+    {
+      "file": "bathroomMirror.glb",
+      "bytes": 6792,
+      "sha256": "940b986894101ea59b50541554b6dc608a22b133057975849259009012984175",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.0488
+        ],
+        "max": [
+          0.30133998,
+          0.43462503,
+          0.0956
+        ]
+      }
+    },
+    {
+      "file": "bathroomSink.glb",
+      "bytes": 22536,
+      "sha256": "39d4f19608cab7e0fed52303b2c689f5f51fae1bad9b6913cb53d838875e797e",
+      "bounds": {
+        "min": [
+          0.0,
+          -0.40000001,
+          -0.28999999
+        ],
+        "max": [
+          0.34,
+          0.16,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "bathroomSinkSquare.glb",
+      "bytes": 15108,
+      "sha256": "360853c822f268e7267c62ef20cf646f170a13d76254cc0804a1d397a4a3ea67",
+      "bounds": {
+        "min": [
+          0.0,
+          0.05680801,
+          -0.44999999
+        ],
+        "max": [
+          0.43000001,
+          0.63680804,
+          -0.15000001
+        ]
+      }
+    },
+    {
+      "file": "bathtub.glb",
+      "bytes": 35500,
+      "sha256": "54c405c7035aab63dc41e709dc3c50fc5bcfbc4cddc91ffc54188075a6d25d01",
+      "bounds": {
+        "min": [
+          0.0,
+          -0.0,
+          -0.56
+        ],
+        "max": [
+          1.19000006,
+          0.41999999,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "bear.glb",
+      "bytes": 11884,
+      "sha256": "fd87c08f81dcd652b1f7f61afae9d1f040fa1322ac4ddda6f543ed423b954aed",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.2475
+        ],
+        "max": [
+          0.38971144,
+          0.44999999,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "bedBunk.glb",
+      "bytes": 40784,
+      "sha256": "a3eccbc4a04340dd84878d959e15eede76f517fb8d4de6862ca46877c88d764e",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -1.09500003
+        ],
+        "max": [
+          0.57099999,
+          0.84999996,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "bedDouble.glb",
+      "bytes": 23368,
+      "sha256": "c49b33e7d797d2ba1111895587dba7ff63b17a712eb9b4ceeb40a598f73e476c",
+      "bounds": {
+        "min": [
+          -0.0,
+          0.0,
+          -1.125
+        ],
+        "max": [
+          0.95599999,
+          0.375,
+          0.0
+        ]
+      },
+      "variant": {
+        "file": "themed/bedDouble.glb",
+        "bytes": 23388,
+        "sha256": "1e4ac1427cf33415c1b14e643d03a3aa260c601d01afad548a511a39bd951397"
+      }
+    },
+    {
+      "file": "bedSingle.glb",
+      "bytes": 18636,
+      "sha256": "ca00c63f9a12da3138d902b2f5f18e0360fb6e8a5ac42ccb4bc3f185724b65d1",
+      "bounds": {
+        "min": [
+          0.385,
+          0.0,
+          -1.125
+        ],
+        "max": [
+          0.95599999,
+          0.375,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "bench.glb",
+      "bytes": 10756,
+      "sha256": "ba05a6d23a5a5a44da016757632070e47ff7587ce10e2f6d6d52328b4cf5489b",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.2
+        ],
+        "max": [
+          0.40000001,
+          0.47,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "benchCushion.glb",
+      "bytes": 12500,
+      "sha256": "5186ad938f8b9eff255361fd1fdc48a81f08c318161cde27c93753ab95a2d354",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.2
+        ],
+        "max": [
+          0.40000001,
+          0.46000001,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "benchCushionLow.glb",
+      "bytes": 10268,
+      "sha256": "d1fac209eae2ea7393beefa4932dacb54d500e8f9932a1b17d2a842527df1b2c",
+      "bounds": {
+        "min": [
+          -0.01,
+          0.0,
+          -0.20999999
+        ],
+        "max": [
+          0.41000003,
+          0.2,
+          0.01
+        ]
+      }
+    },
+    {
+      "file": "bookcaseClosed.glb",
+      "bytes": 23132,
+      "sha256": "9d210448de5e1179541da895450bbc7a39f4cd673d677654cd6b134e4ea0e047",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.25
+        ],
+        "max": [
+          0.40000001,
+          0.84999996,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "bookcaseClosedDoors.glb",
+      "bytes": 22644,
+      "sha256": "ff33f535acdb1825c0e958a293642b39665adcae0b1317b650e83d2bb687f4e2",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.25
+        ],
+        "max": [
+          0.40000001,
+          0.84999996,
+          0.0
+        ]
+      },
+      "variant": {
+        "file": "themed/bookcaseClosedDoors.glb",
+        "bytes": 22648,
+        "sha256": "bc9a00ca26ff7d0a3b8fcd7656a4de3c7a7cdb15f16538bd1620df02d30fbcca"
+      }
+    },
+    {
+      "file": "bookcaseClosedWide.glb",
+      "bytes": 23140,
+      "sha256": "55b9903e9646dc407ed5237a1c41c1f0a14f9edc22e3392bdb9a4804d846af6a",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.25
+        ],
+        "max": [
+          0.80000001,
+          0.78999996,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "bookcaseOpen.glb",
+      "bytes": 18020,
+      "sha256": "750702218d68c062b15dfef6ab06a4014d1cfa8bd05f02e57c53b7e13bec157c",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.25
+        ],
+        "max": [
+          0.40000001,
+          0.87999994,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "bookcaseOpenLow.glb",
+      "bytes": 11520,
+      "sha256": "6d4d625faf977a2dbf155f1313cd32c6310e463114a1cd4c08cb9f80a5fb1d75",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.25
+        ],
+        "max": [
+          0.40000001,
+          0.40000001,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "books.glb",
+      "bytes": 6864,
+      "sha256": "b8dc56e5d29f6fc1f4727fccb1b9642627fee9942c48060a00034e98df02701c",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.0945
+        ],
+        "max": [
+          0.15044759,
+          0.10390226,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "cabinetBed.glb",
+      "bytes": 7496,
+      "sha256": "b651fafb9e2c8e4adcb8cad3d10dc94404b46fe039b26e66b2c9020df4e5301d",
+      "bounds": {
+        "min": [
+          -0.01,
+          0.0,
+          -0.20500001
+        ],
+        "max": [
+          0.25599998,
+          0.23320001,
+          0.01
+        ]
+      }
+    },
+    {
+      "file": "cabinetBedDrawer.glb",
+      "bytes": 16088,
+      "sha256": "e3dfd2e120af3d4d29b66509e317452cd15bd3f57ac8945575462c582adc6de8",
+      "bounds": {
+        "min": [
+          -0.01,
+          0.0,
+          -0.20500001
+        ],
+        "max": [
+          0.25599998,
+          0.26319999,
+          0.0123
+        ]
+      }
+    },
+    {
+      "file": "cabinetBedDrawerTable.glb",
+      "bytes": 12200,
+      "sha256": "fec6271639df5aff9f8ac75d6679385eab2abb7c8d2f51abeba3ed689ddb6f0d",
+      "bounds": {
+        "min": [
+          -0.01,
+          0.0,
+          -0.20500001
+        ],
+        "max": [
+          0.25599998,
+          0.26319999,
+          0.0123
+        ]
+      }
+    },
+    {
+      "file": "cabinetTelevision.glb",
+      "bytes": 10524,
+      "sha256": "811719593d676ff76f7b5904d52c845ce0396af2bc9a6a2636c4818ead320b99",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.25
+        ],
+        "max": [
+          0.80000001,
+          0.31,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "cabinetTelevisionDoors.glb",
+      "bytes": 16876,
+      "sha256": "8959347bfe26b1ac7e44c476f05789466bb84bcd2ad8b0fb40286005399bfcfc",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.25
+        ],
+        "max": [
+          0.80000001,
+          0.31,
+          0.01
+        ]
+      },
+      "variant": {
+        "file": "themed/cabinetTelevisionDoors.glb",
+        "bytes": 16880,
+        "sha256": "204d6f0a482adfc265082a7cf32875d9e4906cd455f400e54c243a50d4e4d4c3"
+      }
+    },
+    {
+      "file": "cardboardBoxClosed.glb",
+      "bytes": 5400,
+      "sha256": "4af079dca52960912764574950f0549ff2ae1224b3db1528718629473a2d5d81",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.21249999
+        ],
+        "max": [
+          0.21249999,
+          0.28099999,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "cardboardBoxOpen.glb",
+      "bytes": 5404,
+      "sha256": "960da412564774c75e7b32f9af0100895e1edb877fc1e70dd34ee2422a2196d4",
+      "bounds": {
+        "min": [
+          -0.0796875,
+          0.0,
+          -0.21249999
+        ],
+        "max": [
+          0.29218748,
+          0.28099999,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "ceilingFan.glb",
+      "bytes": 15284,
+      "sha256": "5fdf7b3c4328875462c9887c6b1f2fad08126ea42e758cf86534639b9ea72044",
+      "bounds": {
+        "min": [
+          -0.17190662,
+          -0.133718,
+          -0.26373622
+        ],
+        "max": [
+          0.28282914,
+          0.0,
+          0.26134738
+        ]
+      }
+    },
+    {
+      "file": "chair.glb",
+      "bytes": 10756,
+      "sha256": "c8a11eec93e89e31250ba91afc1b8d56c3bec7ae86640fd1239f595ff4180883",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.2
+        ],
+        "max": [
+          0.2,
+          0.47,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "chairCushion.glb",
+      "bytes": 12588,
+      "sha256": "33544228984857f2cb502b58452fed72157335f9b1caf29e96da5c9094c53fdc",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.2
+        ],
+        "max": [
+          0.2,
+          0.46000001,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "chairDesk.glb",
+      "bytes": 39016,
+      "sha256": "46406619186034cbe92b19b79a5f1a8e3f442a17a70a7524ef2c0ad0f35095c6",
+      "bounds": {
+        "min": [
+          -0.0,
+          0.0,
+          -0.31429904
+        ],
+        "max": [
+          0.33495,
+          0.60759998,
+          -0.0
+        ]
+      },
+      "variant": {
+        "file": "themed/chairDesk.glb",
+        "bytes": 39012,
+        "sha256": "c0b96387926b5e80bd24ae6d05246e3cd39b81b0b0fb47b15378262ad5288456"
+      }
+    },
+    {
+      "file": "chairModernCushion.glb",
+      "bytes": 7376,
+      "sha256": "245132697e633e907e2b48c86d56f6c8543604a3440a055d1c71c06ce11d2858",
+      "bounds": {
+        "min": [
+          0.0,
+          -0.0,
+          -0.2
+        ],
+        "max": [
+          0.2,
+          0.46000001,
+          0.0
+        ]
+      },
+      "variant": {
+        "file": "themed/chairModernCushion.glb",
+        "bytes": 7380,
+        "sha256": "2227d47f014ff3df4ff603304c4c738004a4c254f41b2839848664a3c73cff11"
+      }
+    },
+    {
+      "file": "chairModernFrameCushion.glb",
+      "bytes": 18592,
+      "sha256": "fd3351b077cafbd54224e20fa7a3a1b4a4304019cf44c25a6e7709ad71b852b8",
+      "bounds": {
+        "min": [
+          0.0,
+          -0.0,
+          -0.2
+        ],
+        "max": [
+          0.2,
+          0.46000001,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "chairRounded.glb",
+      "bytes": 17156,
+      "sha256": "53f4933ec547179c499f04dbda1231cf44b83ec82c7f4ab981cdf680aee5c973",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.2
+        ],
+        "max": [
+          0.2,
+          0.45499998,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "coatRack.glb",
+      "bytes": 9948,
+      "sha256": "0f56540d57367ea6fea6b9aedf305d4fc58abeec8ff3b039dbff44360d819c76",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.1344
+        ],
+        "max": [
+          0.44799998,
+          0.28,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "coatRackStanding.glb",
+      "bytes": 13288,
+      "sha256": "d8231c22dab63ceb9fc8678f6c8ceafc62afa8726b51a73b4ce349043d3cdc91",
+      "bounds": {
+        "min": [
+          -0.1364,
+          0.0,
+          -0.1364
+        ],
+        "max": [
+          0.1364,
+          0.76999998,
+          0.1364
+        ]
+      }
+    },
+    {
+      "file": "computerKeyboard.glb",
+      "bytes": 3476,
+      "sha256": "9d9135789de2120e9f41ce3f0a56dd1b15f40adcc7888739bb842a2d820da322",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.11819199
+        ],
+        "max": [
+          0.28220001,
+          0.027556,
+          -0.0
+        ]
+      }
+    },
+    {
+      "file": "computerMouse.glb",
+      "bytes": 5868,
+      "sha256": "d3ad1a923f0f7707ef367bb969eb94c9076e211c98c830ba52e133fadc5cdfc0",
+      "bounds": {
+        "min": [
+          -0.02485,
+          0.0,
+          -0.08510379
+        ],
+        "max": [
+          0.02485,
+          0.023572,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "computerScreen.glb",
+      "bytes": 6404,
+      "sha256": "5942cbad29a2d2b956619569926e81d50a4174403d592fece6556e57632dc643",
+      "bounds": {
+        "min": [
+          -0.0,
+          -0.0,
+          -0.104004
+        ],
+        "max": [
+          0.39268801,
+          0.29428521,
+          -0.0
+        ]
+      }
+    },
+    {
+      "file": "desk.glb",
+      "bytes": 15048,
+      "sha256": "0164fe828f028b321730fb8c74502e353583f751be74da1682d42fff7d3c5a42",
+      "bounds": {
+        "min": [
+          -0.01,
+          0.0,
+          -0.38
+        ],
+        "max": [
+          0.72447544,
+          0.38440755,
+          0.0123
+        ]
+      },
+      "variant": {
+        "file": "themed/desk.glb",
+        "bytes": 15048,
+        "sha256": "180db32e2a1aebf6fd76808fff71a38ac6ae5cd6914db215291ef0b193e9ba8a"
+      }
+    },
+    {
+      "file": "deskCorner.glb",
+      "bytes": 17984,
+      "sha256": "a6a77ba0083d5ecd34ad50f738867b03ed7b7f469429bb1acc78f423bcc3f034",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.9744755
+        ],
+        "max": [
+          0.9744755,
+          0.38440755,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "doorway.glb",
+      "bytes": 14532,
+      "sha256": "08983e299822140d580eb55d4b4e4e4552c37bb6e88571e41d2b7b5d2eef987e",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.10124999
+        ],
+        "max": [
+          0.48599997,
+          1.00953174,
+          0.01215
+        ]
+      }
+    },
+    {
+      "file": "doorwayFront.glb",
+      "bytes": 13016,
+      "sha256": "b5b8e4c14ee1f2ffa10ef5c69badc995ae6fbcc868abac240221c61b8c593b0e",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.10124999
+        ],
+        "max": [
+          0.48599997,
+          1.00953174,
+          0.01215
+        ]
+      }
+    },
+    {
+      "file": "doorwayOpen.glb",
+      "bytes": 3256,
+      "sha256": "cf05e165ea26dbbeaab4dc6296c143ef5f5a001e2ab5af9cd4fd65739408317e",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.0891
+        ],
+        "max": [
+          0.48599997,
+          1.00953174,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "dryer.glb",
+      "bytes": 17760,
+      "sha256": "d8b727612fdfc141c0b56360f75b897f1b71d3420c8c0942b5ec626bd3c8303c",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.34999999
+        ],
+        "max": [
+          0.39000002,
+          0.47,
+          0.03
+        ]
+      }
+    },
+    {
+      "file": "floorCorner.glb",
+      "bytes": 2524,
+      "sha256": "7a3ed4473bd7dc71a7fac74a77c548412ed01caf9fd21be605bc8bbda824f8ff",
+      "bounds": {
+        "min": [
+          0.0,
+          -0.0,
+          -0.55000001
+        ],
+        "max": [
+          0.55000001,
+          0.05,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "floorCornerRound.glb",
+      "bytes": 5168,
+      "sha256": "d9d5392ecff520a263dd7e5b77e733da125f866002311ea65572731d90fb8990",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.55000001
+        ],
+        "max": [
+          0.55000001,
+          0.05,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "floorFull.glb",
+      "bytes": 2260,
+      "sha256": "99fc5df646d8dc605d6fe35001fe5b15bb7b269cc5c65f4f7793fbc76ff3d822",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -1.0
+        ],
+        "max": [
+          1.0,
+          0.05,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "floorHalf.glb",
+      "bytes": 2264,
+      "sha256": "8cf16d67b8185f6c28f957458da92a337f0949d2e127df9a50b53ea5e8894673",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -1.0
+        ],
+        "max": [
+          0.5,
+          0.05,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "hoodLarge.glb",
+      "bytes": 4652,
+      "sha256": "e9b60fa02bba74d99103e8ba9d7ca99fbd99299bc57c4f5f84b2add2a6a3afcc",
+      "bounds": {
+        "min": [
+          -0.0,
+          0.0,
+          -0.28490001
+        ],
+        "max": [
+          0.43000001,
+          0.36953172,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "hoodModern.glb",
+      "bytes": 3968,
+      "sha256": "f5ac7dbadd1d98813c48315e56fa6ab2e8783870b1fb7be30825177bbf2b2afe",
+      "bounds": {
+        "min": [
+          -0.0,
+          -0.03,
+          -0.28490001
+        ],
+        "max": [
+          0.43000001,
+          0.36953172,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "kitchenBar.glb",
+      "bytes": 6004,
+      "sha256": "792c3d31e60c8a8d8c7a28cf7d1efe004c5a601adc1b163a8799dde32c1b559d",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.20999999
+        ],
+        "max": [
+          0.43000001,
+          0.41999999,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "kitchenBarEnd.glb",
+      "bytes": 11084,
+      "sha256": "410c6d83defe4ed248a8ec32f81553b56c8b610372d02ecf0e547e3f52cdc0a1",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.20999999
+        ],
+        "max": [
+          0.1015625,
+          0.41999999,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "kitchenBlender.glb",
+      "bytes": 18728,
+      "sha256": "f471defb5b2b1cf3b949a1a8aaef0a8b727afe662b0815068cf4e963325a3c1f",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.10911875
+        ],
+        "max": [
+          0.13582616,
+          0.22751999,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "kitchenCabinet.glb",
+      "bytes": 10444,
+      "sha256": "7238c57778935ae25db5e57e9f7af3ba7068c71b005ff7cfbff3b6f3b1a13200",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.44999999
+        ],
+        "max": [
+          0.43000001,
+          0.44999999,
+          0.0
+        ]
+      },
+      "variant": {
+        "file": "themed/kitchenCabinet.glb",
+        "bytes": 10444,
+        "sha256": "69ef344a9d5a7df3384f6223447fd665599a8aa6b1b475bce49a1a3f0be5969e"
+      }
+    },
+    {
+      "file": "kitchenCabinetCornerInner.glb",
+      "bytes": 5184,
+      "sha256": "8d1b69e63048424a0559d1e5c77427fab9021def7dea74cf1c4d3d8ce16e6e69",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.46000001
+        ],
+        "max": [
+          0.46000001,
+          0.44999999,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "kitchenCabinetCornerRound.glb",
+      "bytes": 13656,
+      "sha256": "333ab73202cb87b76d4ff94939038dcaf315eda55285bdbeba20d255da488e97",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.44999999
+        ],
+        "max": [
+          0.44999999,
+          0.44999999,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "kitchenCabinetDrawer.glb",
+      "bytes": 15384,
+      "sha256": "6f784807e3cadb15b4d2d3db726d93357ea5e6c4f2b6e4c9c064048a2d1d9cfc",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.44999999
+        ],
+        "max": [
+          0.43000001,
+          0.44999999,
+          0.0
+        ]
+      },
+      "variant": {
+        "file": "themed/kitchenCabinetDrawer.glb",
+        "bytes": 15384,
+        "sha256": "bc370e1df48ee7b642dfafddb96e0d1c9078ea8a43ee21a792fbc3e79607322f"
+      }
+    },
+    {
+      "file": "kitchenCabinetUpper.glb",
+      "bytes": 8168,
+      "sha256": "8f2496feed85a745ffb6e554075b8450d647f8f68b01d6a010fcac1510fc173a",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.20999999
+        ],
+        "max": [
+          0.43000001,
+          0.39000002,
+          0.01
+        ]
+      }
+    },
+    {
+      "file": "kitchenCabinetUpperCorner.glb",
+      "bytes": 13712,
+      "sha256": "b23551ff585b5b804cf3ec0fe046b7bc1e84a387021e3cdb01c93add56444e8d",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.20999999
+        ],
+        "max": [
+          0.215,
+          0.39000002,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "kitchenCabinetUpperDouble.glb",
+      "bytes": 18184,
+      "sha256": "7b2abd976f2e8f1727d6ba23490aaf5fe18db9c5ac66e729ef6fe8de835c039e",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.20999999
+        ],
+        "max": [
+          0.43000001,
+          0.39000002,
+          0.01
+        ]
+      }
+    },
+    {
+      "file": "kitchenCabinetUpperLow.glb",
+      "bytes": 7216,
+      "sha256": "c25293d38ad3d4338142f5bfb6832a2f7e8a069a552fc4a6730231b1b382d33e",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.20999999
+        ],
+        "max": [
+          0.43000001,
+          0.19500001,
+          0.01
+        ]
+      }
+    },
+    {
+      "file": "kitchenCoffeeMachine.glb",
+      "bytes": 13332,
+      "sha256": "063f582c6fa0f00a9f24e3393dac2295491c4becdaf5513c893ab1a2826b6ec3",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.24016705
+        ],
+        "max": [
+          0.18954001,
+          0.17748901,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "kitchenFridge.glb",
+      "bytes": 20116,
+      "sha256": "8af4f4bbb1b5525ad8226e97926a5af60fa8fb20a3cb74dbda5328a9d320dbab",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.2819339
+        ],
+        "max": [
+          0.43000001,
+          0.92000002,
+          0.01
+        ]
+      },
+      "variant": {
+        "file": "themed/kitchenFridge.glb",
+        "bytes": 20116,
+        "sha256": "c3b91926313f566aa0ac8df73ca5f14a562d3117821793624668c1f39f6d5634"
+      }
+    },
+    {
+      "file": "kitchenFridgeBuiltIn.glb",
+      "bytes": 22616,
+      "sha256": "eedcfbca0a9e565424d941b8cf82ddc0c3c4dfc63911a420bfae058e9a18044c",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.44999999
+        ],
+        "max": [
+          0.43000001,
+          0.86874783,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "kitchenFridgeLarge.glb",
+      "bytes": 30632,
+      "sha256": "5851cc59c7e12f6f34a01a2ea93d5b9540be4078c1b703f517239fcede98fb32",
+      "bounds": {
+        "min": [
+          0.0,
+          -0.0,
+          -0.34193391
+        ],
+        "max": [
+          0.51999998,
+          0.92000002,
+          0.063616
+        ]
+      }
+    },
+    {
+      "file": "kitchenFridgeSmall.glb",
+      "bytes": 12988,
+      "sha256": "35dab7f63711623be321bfd82072f4ab29fe8006aac9371c6e6b78df2e02f5ed",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.2819339
+        ],
+        "max": [
+          0.43000001,
+          0.60024631,
+          0.01
+        ]
+      }
+    },
+    {
+      "file": "kitchenMicrowave.glb",
+      "bytes": 11248,
+      "sha256": "dd6a6c919f4bebc6e2080fe419262cf97a0d6461ead3f3998aa3c9edf4d2bd27",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.21999998
+        ],
+        "max": [
+          0.28999999,
+          0.17999999,
+          0.01
+        ]
+      }
+    },
+    {
+      "file": "kitchenSink.glb",
+      "bytes": 23480,
+      "sha256": "7b9610277d71f00dcf1bba49cf4d98d77ce5177e84bf76c7da2f8893e542f743",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.44999999
+        ],
+        "max": [
+          0.43000001,
+          0.48999998,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "kitchenStove.glb",
+      "bytes": 54324,
+      "sha256": "3239edb36295dfca9530a9b9a6ad0aff98ce62e7cf8d13ca2a5a1a6b2a904656",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.44999999
+        ],
+        "max": [
+          0.43000001,
+          0.44999999,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "kitchenStoveElectric.glb",
+      "bytes": 18604,
+      "sha256": "cf646b960d7dfed1fac27898ff6de1f0671cfa33beecbed06ead7d0684517392",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.44999999
+        ],
+        "max": [
+          0.43000001,
+          0.44999999,
+          0.0
+        ]
+      },
+      "variant": {
+        "file": "themed/kitchenStoveElectric.glb",
+        "bytes": 18620,
+        "sha256": "a130d58d8a51e70136680e5cf73e2c15de912f9f7ebdc4f7a078dcb064364e18"
+      }
+    },
+    {
+      "file": "lampRoundFloor.glb",
+      "bytes": 6600,
+      "sha256": "50fe1b5b588edf15bfa9cc880f71a02a4fda6036350b24733d0ef4de5cc5e908",
+      "bounds": {
+        "min": [
+          -0.01601971,
+          0.0,
+          -0.14778
+        ],
+        "max": [
+          0.13601971,
+          0.86000001,
+          0.02778
+        ]
+      }
+    },
+    {
+      "file": "lampRoundTable.glb",
+      "bytes": 6604,
+      "sha256": "75bb644caaa3da003b4fcad7a931722dd61cd2858aab70cf660021d5061fa1b2",
+      "bounds": {
+        "min": [
+          -0.01601971,
+          0.0,
+          -0.14778
+        ],
+        "max": [
+          0.13601971,
+          0.31424999,
+          0.02778
+        ]
+      }
+    },
+    {
+      "file": "lampSquareCeiling.glb",
+      "bytes": 5628,
+      "sha256": "57066be51583d83ae60071e8179af275189cb2911ecb9fc24953bb930c8bf118",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.12
+        ],
+        "max": [
+          0.12,
+          0.23,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "lampSquareFloor.glb",
+      "bytes": 5624,
+      "sha256": "6466993748d8e184de9ec5b6b0af613867c50c0ce320d1898b1db9e4c27c2561",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.12
+        ],
+        "max": [
+          0.12,
+          0.86000001,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "lampSquareTable.glb",
+      "bytes": 5624,
+      "sha256": "70ec9211af336b1ef3b4da32590b8737b4facf219348c22e6533a1e898cdb13d",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.12
+        ],
+        "max": [
+          0.12,
+          0.28999999,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "lampWall.glb",
+      "bytes": 4828,
+      "sha256": "a9679ecd3be05731846f22ade97c37069598ca7a06dd9319f50230e63a1ea83c",
+      "bounds": {
+        "min": [
+          -0.11331769,
+          0.0,
+          0.0
+        ],
+        "max": [
+          0.11331769,
+          0.0928,
+          0.150336
+        ]
+      }
+    },
+    {
+      "file": "laptop.glb",
+      "bytes": 5540,
+      "sha256": "5fa8a1f4a71ab8d82ef64da77a6973ffd350c6d4557516069a4ffd4bb8d808af",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.24006515
+        ],
+        "max": [
+          0.26400001,
+          0.16180941,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "loungeChair.glb",
+      "bytes": 9648,
+      "sha256": "ddfe6bc4b3451bca61666d7b614552d6ed2a03d82fc76244b72ae3155874dc6c",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.41000003
+        ],
+        "max": [
+          0.48999998,
+          0.46000001,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "loungeChairRelax.glb",
+      "bytes": 13904,
+      "sha256": "def698179e44de6cd17f4cfc2730273da54dd25458a29b079fbf4468abe5d98e",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.67469269
+        ],
+        "max": [
+          0.48999998,
+          0.63,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "loungeDesignChair.glb",
+      "bytes": 9136,
+      "sha256": "f0766a7d5698974b711adac18a2108f0e74e3a036fa4e4e0ccf91195b0ee5abf",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.41000003
+        ],
+        "max": [
+          0.7295953,
+          0.40000001,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "loungeDesignSofa.glb",
+      "bytes": 9128,
+      "sha256": "b4f4e6850118e409da301df678228c703b6ac02e94fbb9dbde61543af817fa53",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.41000003
+        ],
+        "max": [
+          1.12,
+          0.40000001,
+          0.0
+        ]
+      },
+      "variant": {
+        "file": "themed/loungeDesignSofa.glb",
+        "bytes": 9128,
+        "sha256": "0c84d1d34f49884771dfa7077d8b4c33d4bf47eab2a14746b2fb548931a3c905"
+      }
+    },
+    {
+      "file": "loungeDesignSofaCorner.glb",
+      "bytes": 13744,
+      "sha256": "fe665d07d53fdc6bc96e9fed453874ba4202b008194e1e24100b067081c62be1",
+      "bounds": {
+        "min": [
+          0.0,
+          -0.0,
+          -1.34982848
+        ],
+        "max": [
+          1.34982848,
+          0.40000001,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "loungeSofa.glb",
+      "bytes": 9644,
+      "sha256": "1886b811c0d3ad0d8525a4fd43adf4112c497c8e0ed906f06877ca3517f4c7dd",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.41000003
+        ],
+        "max": [
+          0.97999996,
+          0.46000001,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "loungeSofaCorner.glb",
+      "bytes": 13412,
+      "sha256": "bbdd91791e621ac71321eaf38a2432c53279792ef946707f23b216123bd52655",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.97999996
+        ],
+        "max": [
+          0.97999996,
+          0.46000001,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "loungeSofaLong.glb",
+      "bytes": 13112,
+      "sha256": "452df1c862f97781615e2c1c832913b48cf6c6f011d3260dc023ff3f117cc9d1",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.41000003
+        ],
+        "max": [
+          0.97999996,
+          0.46000001,
+          0.41000003
+        ]
+      }
+    },
+    {
+      "file": "loungeSofaOttoman.glb",
+      "bytes": 6960,
+      "sha256": "79087654136d7d69653fdc3b52a02d7833fe13e6a0a56b8dcdf652c611dbd959",
+      "bounds": {
+        "min": [
+          0.47,
+          0.0,
+          -0.04
+        ],
+        "max": [
+          0.90982854,
+          0.23,
+          0.41000003
+        ]
+      }
+    },
+    {
+      "file": "paneling.glb",
+      "bytes": 3960,
+      "sha256": "69234bb71f54b0241ef6b78c3c7aa8aa855aae745475645f9adec4895296a96c",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "max": [
+          0.5,
+          0.59476584,
+          0.03
+        ]
+      }
+    },
+    {
+      "file": "pillow.glb",
+      "bytes": 5044,
+      "sha256": "6fae7c190d0b676ef3efd35e5178cef21dffb5c80e1257d8b537ad424da0e5f6",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.08848359
+        ],
+        "max": [
+          0.23,
+          0.22216293,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "pillowBlue.glb",
+      "bytes": 5056,
+      "sha256": "8326e018c09cb00c19c2c9b745f521cd7eba1169b755322b04f88440dbfef319",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.06338995
+        ],
+        "max": [
+          0.23,
+          0.1285122,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "pillowBlueLong.glb",
+      "bytes": 5088,
+      "sha256": "b643f81a863595071b7907d3d0dcf5b1b0e3bb6ad8521db37778b2242ba46bbc",
+      "bounds": {
+        "min": [
+          -0.13,
+          -0.0,
+          -0.08848359
+        ],
+        "max": [
+          0.38657555,
+          0.22216293,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "pillowLong.glb",
+      "bytes": 5072,
+      "sha256": "d8490ae920413fd04c85a2164ef384d67a1ca257f761dec1cc7f06fa2c027283",
+      "bounds": {
+        "min": [
+          0.0,
+          -0.0,
+          -0.08848359
+        ],
+        "max": [
+          0.38657555,
+          0.22216293,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "plantSmall1.glb",
+      "bytes": 8224,
+      "sha256": "2b9c022feb47be857b2c4fdc29f36522766ba9b70c578c31d7c05d71b4377d15",
+      "bounds": {
+        "min": [
+          -0.04733036,
+          0.0,
+          -0.04733037
+        ],
+        "max": [
+          0.04733036,
+          0.14,
+          0.04733037
+        ]
+      }
+    },
+    {
+      "file": "plantSmall2.glb",
+      "bytes": 12996,
+      "sha256": "d7c8ff42c66dd4f9238a73570549813d1ca6c5f6f661d7af9cb764c4fce314b9",
+      "bounds": {
+        "min": [
+          -0.04733036,
+          0.0,
+          -0.04733037
+        ],
+        "max": [
+          0.04733036,
+          0.14,
+          0.04733037
+        ]
+      }
+    },
+    {
+      "file": "plantSmall3.glb",
+      "bytes": 8424,
+      "sha256": "1aa38b1b22bd19fa4f9f3abd8c4cbf50da2d6fa721cf1f9aa4d80bb89b1bef94",
+      "bounds": {
+        "min": [
+          -0.049,
+          0.0,
+          -0.04243524
+        ],
+        "max": [
+          0.049,
+          0.145,
+          0.04243524
+        ]
+      }
+    },
+    {
+      "file": "pottedPlant.glb",
+      "bytes": 7576,
+      "sha256": "5b760eda2766f75fda36b2c5df652a1662f82981ef64cd8fa7fe7bcd386b3a15",
+      "bounds": {
+        "min": [
+          -0.10602964,
+          0.0,
+          -0.12073097
+        ],
+        "max": [
+          0.10602963,
+          0.65401679,
+          0.12073097
+        ]
+      }
+    },
+    {
+      "file": "radio.glb",
+      "bytes": 25020,
+      "sha256": "1ba93d6ba6f049750853b4652b92f286f2898e527695a0705b75cc7615897fed",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.0975
+        ],
+        "max": [
+          0.315,
+          0.22819108,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "rugDoormat.glb",
+      "bytes": 13812,
+      "sha256": "bd888e41853342cdc0d34d3f09b99cedc50a144f47b514943b65cdb9a2cfd802",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.23700903
+        ],
+        "max": [
+          0.42930001,
+          0.01,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "rugRectangle.glb",
+      "bytes": 3188,
+      "sha256": "a989d2d59c04e3071e0c90388b113a9a8f339ce1814ef984c51cb6dcd7c8e0eb",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.92000002
+        ],
+        "max": [
+          1.56999993,
+          0.01,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "rugRound.glb",
+      "bytes": 10164,
+      "sha256": "c4cdc8f51ed2dbfb853b147521ed40e995307392fd3b19045b2203ea50f376db",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.92000002
+        ],
+        "max": [
+          0.92000002,
+          0.01,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "rugRounded.glb",
+      "bytes": 10876,
+      "sha256": "2ef5cc634bb1060a1a5774cfcaf6e11c235791c99d6b59da5fdbc09edfb95a68",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.92000002
+        ],
+        "max": [
+          1.56999993,
+          0.01,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "rugSquare.glb",
+      "bytes": 3180,
+      "sha256": "18a63634e9bbdde0b309c008f4cd41df8455f7f2ffdb8fe8985fdf8c2cd06b3d",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.92000002
+        ],
+        "max": [
+          0.9043259,
+          0.01,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "shower.glb",
+      "bytes": 52020,
+      "sha256": "25c1cebad681fe369dc04839a8f08f5da2ccbd99b3a70aa83fe2e4d1590c6951",
+      "bounds": {
+        "min": [
+          -0.56179199,
+          0.0,
+          -0.56179201
+        ],
+        "max": [
+          2e-08,
+          1.0940332,
+          0.02
+        ]
+      }
+    },
+    {
+      "file": "showerRound.glb",
+      "bytes": 72048,
+      "sha256": "1723208eaba3fb215089e02c8cdd3d7201d0980ad0c7b275319eb539f6094bfb",
+      "bounds": {
+        "min": [
+          -0.0,
+          0.0,
+          -0.56179202
+        ],
+        "max": [
+          0.56179202,
+          1.09403336,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "sideTable.glb",
+      "bytes": 8800,
+      "sha256": "8227810584f7d37582e4e9ec821c56f1dc54b99c88a8dc74242ea3b7402bc472",
+      "bounds": {
+        "min": [
+          -0.01,
+          0.0,
+          -0.20999999
+        ],
+        "max": [
+          0.52447546,
+          0.38440755,
+          0.01
+        ]
+      }
+    },
+    {
+      "file": "sideTableDrawers.glb",
+      "bytes": 19072,
+      "sha256": "911145653c11b103b2c2e84f3d019205d1886186015c3b52aceddc3801ae8fdf",
+      "bounds": {
+        "min": [
+          -0.01,
+          0.0,
+          -0.20999999
+        ],
+        "max": [
+          0.52447546,
+          0.38440755,
+          0.0123
+        ]
+      },
+      "variant": {
+        "file": "themed/sideTableDrawers.glb",
+        "bytes": 19104,
+        "sha256": "0f44f6396fd50da7be55b3eba686cf4d905a266cef62feb7b722b3ac1d4fe138"
+      }
+    },
+    {
+      "file": "speaker.glb",
+      "bytes": 15744,
+      "sha256": "78230b9fb382a937cb19e4bf7556ee9402d33ac80b1baaee2d2eb89493cfa1fc",
+      "bounds": {
+        "min": [
+          -0.0,
+          0.0,
+          -0.148
+        ],
+        "max": [
+          0.148,
+          0.63639998,
+          -0.0
+        ]
+      }
+    },
+    {
+      "file": "speakerSmall.glb",
+      "bytes": 15244,
+      "sha256": "34db09984703282822f3f57fc9a31bfdfa6a8f6bf8251893d0c907e7ee6601b2",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.13319999
+        ],
+        "max": [
+          0.148,
+          0.29797965,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "stairs.glb",
+      "bytes": 21616,
+      "sha256": "b442f997583e417fcb32ec89470ecc441b0556f416d3afe00e3f18c806e556a0",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.78999996
+        ],
+        "max": [
+          1.82343483,
+          1.33953166,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "stairsCorner.glb",
+      "bytes": 21576,
+      "sha256": "250d3c51e10fa250c30954b8a3d6bb0d011362be34ba85a50f5bebdd4184e0dc",
+      "bounds": {
+        "min": [
+          0.16394861,
+          0.0,
+          -1.42579448
+        ],
+        "max": [
+          1.93764019,
+          1.33953166,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "stairsOpen.glb",
+      "bytes": 39924,
+      "sha256": "cbfe1dc9fd66f1375f9c79ccff7069923655238fdf49c7c366653d17632453a5",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.78999996
+        ],
+        "max": [
+          1.82343483,
+          1.33953166,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "stairsOpenSingle.glb",
+      "bytes": 24600,
+      "sha256": "97172c18eff61b844cfa871da32b6c639230adf20901188f378926861e7610de",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.78999996
+        ],
+        "max": [
+          1.82343483,
+          1.33953166,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "stoolBar.glb",
+      "bytes": 11816,
+      "sha256": "a86167a9f92401a61fec7e509ad089ecc552d0f299743add3aeb919acb24e341",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.22987778
+        ],
+        "max": [
+          0.26543999,
+          0.435,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "stoolBarSquare.glb",
+      "bytes": 9784,
+      "sha256": "a7e1099d64eb35416d4d8c9b16921ef12ae7c1c1e6fff5ea75f3ae19cc934a8b",
+      "bounds": {
+        "min": [
+          0.05597,
+          0.0,
+          -0.18875089
+        ],
+        "max": [
+          0.20946999,
+          0.40499997,
+          -0.04112688
+        ]
+      }
+    },
+    {
+      "file": "table.glb",
+      "bytes": 8196,
+      "sha256": "ff1a94498d023957f4bc3ff6f55a7a82977d336dbf01a573b3364f03afe5ff61",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.44737333
+        ],
+        "max": [
+          0.84148794,
+          0.32673398,
+          0.0
+        ]
+      },
+      "variant": {
+        "file": "themed/table.glb",
+        "bytes": 8196,
+        "sha256": "0d5b6cae66babcfe38d70752a06244fb72cd410108a92320ce8747750659c0b7"
+      }
+    },
+    {
+      "file": "tableCloth.glb",
+      "bytes": 9920,
+      "sha256": "64de52b5c4370724c29feefd68a65b157c55c88592e2096987bbce007ae80bcb",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.44737333
+        ],
+        "max": [
+          0.84148794,
+          0.32673398,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "tableCoffee.glb",
+      "bytes": 8256,
+      "sha256": "e38bea760fbd514efbb75528d09b4752c91af44677bbb97e6d4386c263525179",
+      "bounds": {
+        "min": [
+          -0.46099609,
+          -0.0,
+          -0.30000001
+        ],
+        "max": [
+          0.2,
+          0.23,
+          0.1
+        ]
+      },
+      "variant": {
+        "file": "themed/tableCoffee.glb",
+        "bytes": 8256,
+        "sha256": "12848c02715dedef414c162f1b8c246171050b6fffd7c35183058823a3890f5b"
+      }
+    },
+    {
+      "file": "tableCoffeeGlass.glb",
+      "bytes": 9428,
+      "sha256": "05bf257a086a540b3b79b0c1c7dae35b036ed4d520686aed74ea94ea701c447e",
+      "bounds": {
+        "min": [
+          -0.46099609,
+          -0.0,
+          -0.30000001
+        ],
+        "max": [
+          0.2,
+          0.23,
+          0.1
+        ]
+      }
+    },
+    {
+      "file": "tableCoffeeGlassSquare.glb",
+      "bytes": 9448,
+      "sha256": "e4a7ebef6ad0dbafee629df78b0edd88433a1059c4dd5fb3d70304ba2f71b945",
+      "bounds": {
+        "min": [
+          -0.46099609,
+          -0.0,
+          -0.30000001
+        ],
+        "max": [
+          -0.06099608,
+          0.23,
+          0.1
+        ]
+      }
+    },
+    {
+      "file": "tableCoffeeSquare.glb",
+      "bytes": 8276,
+      "sha256": "bcc81d8919a3af9141c9c93b4520106dd0a90a7144346cd87928014018aac816",
+      "bounds": {
+        "min": [
+          -0.46099609,
+          -0.0,
+          -0.30000001
+        ],
+        "max": [
+          -0.06099608,
+          0.23,
+          0.1
+        ]
+      }
+    },
+    {
+      "file": "tableCross.glb",
+      "bytes": 12140,
+      "sha256": "f0d83392aff5df82f6c9585cadff694643dbd30a4ff2b8bb01a00a7a161338a3",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.44737332
+        ],
+        "max": [
+          0.85212004,
+          0.34741333,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "tableCrossCloth.glb",
+      "bytes": 13852,
+      "sha256": "3c16b86cdf9a9a82b80b97611030a1da2ed2e9e977ac76457e09a1547b0cebbc",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.44737332
+        ],
+        "max": [
+          0.85212004,
+          0.34741333,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "tableGlass.glb",
+      "bytes": 9848,
+      "sha256": "a5ed516d18b51cf5db3cc78f1403451f853a81db45510543d3ed56c1dd9c412b",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.44737333
+        ],
+        "max": [
+          0.84148794,
+          0.32673398,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "tableRound.glb",
+      "bytes": 6444,
+      "sha256": "f8daea9124a542a00b7bdacfddac82dc468573d43e44d7b54dd6316e9695754b",
+      "bounds": {
+        "min": [
+          0.0,
+          -0.26999998,
+          -0.80000001
+        ],
+        "max": [
+          0.69282031,
+          0.09673398,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "televisionAntenna.glb",
+      "bytes": 4500,
+      "sha256": "00eea4123b3efc7f8050fd3eaac0a83de3053c9e6cead18dc739260a429b2bb7",
+      "bounds": {
+        "min": [
+          -0.13226387,
+          0.0,
+          -0.08
+        ],
+        "max": [
+          0.13226387,
+          0.10273428,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "televisionModern.glb",
+      "bytes": 6368,
+      "sha256": "d89519ad0a5f28b5b0dccb0d83209dccf610cda959578238dd21bbf9e219cfc6",
+      "bounds": {
+        "min": [
+          -0.34240001,
+          0.0,
+          -0.0642
+        ],
+        "max": [
+          0.34240001,
+          0.45475,
+          0.0642
+        ]
+      }
+    },
+    {
+      "file": "televisionVintage.glb",
+      "bytes": 19392,
+      "sha256": "eb144cc8fb1e7f761e3665226e4266c8868679421d21d6548f24d2abad7c67cf",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.26999998
+        ],
+        "max": [
+          0.41000003,
+          0.26999998,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "toaster.glb",
+      "bytes": 14924,
+      "sha256": "38c1fb7b122be9997758c8ee855d87f28014cf282f24d66d39f4e8d8b236d2af",
+      "bounds": {
+        "min": [
+          -0.09399187,
+          0.0,
+          -0.05
+        ],
+        "max": [
+          0.09399187,
+          0.13,
+          0.05
+        ]
+      }
+    },
+    {
+      "file": "toilet.glb",
+      "bytes": 18112,
+      "sha256": "16165cfd03c56c2cb443b800570810a22ef770f65e7a468f6761d9dc14eaaeae",
+      "bounds": {
+        "min": [
+          1e-08,
+          0.0,
+          -1e-08
+        ],
+        "max": [
+          0.31255001,
+          0.450965,
+          0.4771767
+        ]
+      },
+      "variant": {
+        "file": "themed/toilet.glb",
+        "bytes": 18160,
+        "sha256": "07b213189144f1a644bbf48f8d9e5cfaddc40d14db297b076d58b3ff545cd233"
+      }
+    },
+    {
+      "file": "toiletSquare.glb",
+      "bytes": 17548,
+      "sha256": "f241e26a22b0d9512d8455f3e868124f8032710c83c5265a546c19c67ecdd4b9",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.38717672
+        ],
+        "max": [
+          0.30362001,
+          0.45096502,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "trashcan.glb",
+      "bytes": 6452,
+      "sha256": "e0ccc1fe50cbd05386477fdff527171d1cf7c0de2ba7ff3233f8d9561feb2561",
+      "bounds": {
+        "min": [
+          -0.10384674,
+          -0.0,
+          -0.11163648
+        ],
+        "max": [
+          0.10384674,
+          0.42786597,
+          0.12248777
+        ]
+      }
+    },
+    {
+      "file": "wall.glb",
+      "bytes": 3340,
+      "sha256": "69273d5d623bddfce41d12d4e5eeb5621ea04f1edcbd8f35c00a60c2fd3258b7",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.05
+        ],
+        "max": [
+          1.0,
+          1.28953171,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "wallCorner.glb",
+      "bytes": 4460,
+      "sha256": "0e6521caee1f9282784c52e0f651084e49f575b091ad97bf25540b8049757aef",
+      "bounds": {
+        "min": [
+          0.0,
+          -0.0,
+          -0.55000001
+        ],
+        "max": [
+          0.55000001,
+          1.28953171,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "wallCornerRond.glb",
+      "bytes": 10448,
+      "sha256": "33e87dd846335dca5fce8a0e242225bb97d4a7b47c3ae84df33ba97fe1da33bf",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.55000001
+        ],
+        "max": [
+          0.55000001,
+          1.28953171,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "wallDoorway.glb",
+      "bytes": 6444,
+      "sha256": "a55be1da05aa80c74749d0c38bd093fa5e2b1eaf21cbc9a7c3a0e6fbcfbe38e2",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.06955
+        ],
+        "max": [
+          1.0,
+          1.28953171,
+          0.01955
+        ]
+      }
+    },
+    {
+      "file": "wallDoorwayWide.glb",
+      "bytes": 6468,
+      "sha256": "877af5b239f31f12027e3cec92aa26e97d511e1ae8673a8e3d7d13302d33edf3",
+      "bounds": {
+        "min": [
+          0.0,
+          -0.0,
+          -0.06955
+        ],
+        "max": [
+          1.0,
+          1.28953171,
+          0.01955
+        ]
+      }
+    },
+    {
+      "file": "wallHalf.glb",
+      "bytes": 3348,
+      "sha256": "24db9f126891b48b443dcfa9f80d79e4321c8780aede83fb6d8f384b3d4eb35f",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.05
+        ],
+        "max": [
+          0.5,
+          1.28953171,
+          0.0
+        ]
+      }
+    },
+    {
+      "file": "wallWindow.glb",
+      "bytes": 10744,
+      "sha256": "166a10fddb8a78d942bc2791186913f7015dfee8501d20efd7a7b8f196fc5c3e",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.06955
+        ],
+        "max": [
+          1.0,
+          1.28953171,
+          0.01955
+        ]
+      }
+    },
+    {
+      "file": "wallWindowSlide.glb",
+      "bytes": 14564,
+      "sha256": "33e51d7ee74f13de318e419b0ebfb31fe7f6e9fd37050f13aa9347641b49376a",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.06955
+        ],
+        "max": [
+          1.0,
+          1.28953171,
+          0.01955
+        ]
+      }
+    },
+    {
+      "file": "washer.glb",
+      "bytes": 48104,
+      "sha256": "0c9704df1817d2699b72305b96cde097c9558bacabaef2fd5ab1ff4c03b81abf",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.34999999
+        ],
+        "max": [
+          0.39000002,
+          0.47,
+          0.04
+        ]
+      },
+      "variant": {
+        "file": "themed/washer.glb",
+        "bytes": 48124,
+        "sha256": "fcb880193045fea738b77f5d5dbce1b712633279e9f1c5d75a1d09436ce960ce"
+      }
+    },
+    {
+      "file": "washerDryerStacked.glb",
+      "bytes": 64060,
+      "sha256": "efcc2155ef170092dc2602a98179380de3442c2500998a6ca37cc5554d275676",
+      "bounds": {
+        "min": [
+          0.0,
+          0.0,
+          -0.34999999
+        ],
+        "max": [
+          0.39000002,
+          0.94,
+          0.04
+        ]
+      }
+    }
+  ],
+  "furniture_types": {
+    "sofa": {
+      "file": "loungeDesignSofa.glb",
+      "runtime_file": "themed/loungeDesignSofa.glb",
+      "yaw_offset": 0.0
+    },
+    "bed": {
+      "file": "bedDouble.glb",
+      "runtime_file": "themed/bedDouble.glb",
+      "yaw_offset": 0.0
+    },
+    "nightstand": {
+      "file": "sideTableDrawers.glb",
+      "runtime_file": "themed/sideTableDrawers.glb",
+      "yaw_offset": 0.0
+    },
+    "wardrobe": {
+      "file": "bookcaseClosedDoors.glb",
+      "runtime_file": "themed/bookcaseClosedDoors.glb",
+      "yaw_offset": 0.0
+    },
+    "cabinet": {
+      "file": "kitchenCabinetDrawer.glb",
+      "runtime_file": "themed/kitchenCabinetDrawer.glb",
+      "yaw_offset": 0.0
+    },
+    "desk": {
+      "file": "desk.glb",
+      "runtime_file": "themed/desk.glb",
+      "yaw_offset": 0.0
+    },
+    "dining_table": {
+      "file": "table.glb",
+      "runtime_file": "themed/table.glb",
+      "yaw_offset": 0.0
+    },
+    "chair": {
+      "file": "chairModernCushion.glb",
+      "runtime_file": "themed/chairModernCushion.glb",
+      "yaw_offset": 0.0
+    },
+    "office_chair": {
+      "file": "chairDesk.glb",
+      "runtime_file": "themed/chairDesk.glb",
+      "yaw_offset": 0.0
+    },
+    "coffee_table": {
+      "file": "tableCoffee.glb",
+      "runtime_file": "themed/tableCoffee.glb",
+      "yaw_offset": 0.0
+    },
+    "tv_stand": {
+      "file": "cabinetTelevisionDoors.glb",
+      "runtime_file": "themed/cabinetTelevisionDoors.glb",
+      "yaw_offset": 0.0
+    },
+    "kitchen_counter": {
+      "file": "kitchenCabinet.glb",
+      "runtime_file": "themed/kitchenCabinet.glb",
+      "yaw_offset": 0.0
+    },
+    "stove": {
+      "file": "kitchenStoveElectric.glb",
+      "runtime_file": "themed/kitchenStoveElectric.glb",
+      "yaw_offset": 0.0
+    },
+    "fridge": {
+      "file": "kitchenFridge.glb",
+      "runtime_file": "themed/kitchenFridge.glb",
+      "yaw_offset": 0.0
+    },
+    "washing_machine": {
+      "file": "washer.glb",
+      "runtime_file": "themed/washer.glb",
+      "yaw_offset": 0.0
+    },
+    "toilet": {
+      "file": "toilet.glb",
+      "runtime_file": "themed/toilet.glb",
+      "yaw_offset": 0.0
+    }
+  }
+}

@@ -17,14 +17,14 @@ GlassCard {
         spacing: 18
 
         ControlLabel {
-            text: scene && scene.autoRotate ? "⏸ 暂停旋转" : "▶ 自动旋转"
+            text: scene && scene.autoRotate ? "暂停旋转" : "自动旋转"
             onClicked: if (scene) scene.autoRotate = !scene.autoRotate
         }
 
         Separator {}
 
         ControlLabel {
-            text: scene && scene.lightWarmth > 0.5 ? "☀ 暖光" : "☀ 冷光"
+            text: scene && scene.lightWarmth > 0.5 ? "暖光" : "冷光"
             onClicked: if (scene) scene.lightWarmth = scene.lightWarmth > 0.5 ? 0.0 : 1.0
         }
 

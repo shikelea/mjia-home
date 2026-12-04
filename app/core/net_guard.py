@@ -16,6 +16,7 @@
 """
 
 import logging
+import os
 
 import requests
 from requests.sessions import Session
@@ -35,6 +36,8 @@ def install_default_timeout(timeout: tuple[float, float] = DEFAULT_TIMEOUT) -> N
     original_request = Session.request
 
     def request(self, method, url, **kwargs):
+        if os.environ.get("MIHOME_OFFLINE") == "1":
+            raise requests.ConnectionError("离线测试禁止真实网络请求")
         if kwargs.get("timeout") is None:
             kwargs["timeout"] = timeout
         return original_request(self, method, url, **kwargs)

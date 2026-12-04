@@ -8,31 +8,14 @@
 换型号或重配后 did 变化，旧条目自然失效。
 """
 
-import json
-
 from app.core import _json_store
 
 _FILENAME = "device_names.json"
 
-# 进程内缓存：读取方分布在开关轮询回调里（每几秒一次），每次都读盘
-# 纯属浪费；写入时同步更新，保证读到的始终是最新值
-_cache: dict[str, str] | None = None
-
-
 def _read() -> dict[str, str]:
-    global _cache
-    if _cache is not None:
-        return _cache
-    path = _json_store.data_file(_FILENAME)
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        raw = {}
-    if not isinstance(raw, dict):
-        raw = {}
-    _cache = {str(did): name for did, name in raw.items()
-              if isinstance(name, str) and name.strip()}
-    return _cache
+    raw = _json_store.read_json(_json_store.data_file(_FILENAME), {})
+    return {str(did): name for did, name in raw.items()
+            if isinstance(name, str) and name.strip()}
 
 
 def get(did: str) -> str | None:
@@ -45,6 +28,7 @@ def load_all() -> dict[str, str]:
     return dict(_read())
 
 
+@_json_store.synchronized(_FILENAME)
 def set_name(did: str, name: str) -> None:
     """写入自定义名称；传空串表示恢复默认（删除条目）。"""
     names = dict(_read())
@@ -53,6 +37,4 @@ def set_name(did: str, name: str) -> None:
         names[did] = clean
     else:
         names.pop(did, None)
-    global _cache
-    _cache = names
     _json_store.write_json(_json_store.data_file(_FILENAME), names)

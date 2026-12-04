@@ -91,6 +91,16 @@ class StatusPanelDialog(OverlayDialog):
         self.setWindowTitle(title)
         # did -> 卡片：面板内点击开关后同步按钮状态
         self._cards: dict[str, DeviceCard] = {}
+        # 面板自己记住每台设备的当前开关值和在途请求：点击按当前值翻转，
+        # 不能用构造时捕获的值，否则第二次点击显示的状态是错的；
+        # 在途期间按钮置忙，连点不会排队交替的开关命令
+        self._states: dict[str, bool | None] = {}
+        self._busy: set[str] = set()
+        for _group, rows in groups:
+            for row in rows:
+                device = row.get("device")
+                if device is not None:
+                    self._states[device.did] = row.get("state")
 
         panel = self._panel
         panel.setFixedSize(_PANEL_W, _PANEL_H)
@@ -186,16 +196,17 @@ class StatusPanelDialog(OverlayDialog):
         for index, row in enumerate(rows):
             device: DeviceInfo = row["device"]
             card = DeviceCard(device)
-            state = row.get("state")
+            state = self._states.get(device.did)
             if state is not None:
                 card.set_power_state(state)
+            if device.did in self._busy:
+                card.set_busy(True)
             if row.get("metrics"):
                 card.set_metrics(row["metrics"])
             path = row.get("icon")
             if path is not None and path.is_file():
                 card.set_icon(path)
-            card.power_clicked.connect(
-                lambda did, c=card, s=state: self._toggle(c, did, s))
+            card.power_clicked.connect(self._toggle)
             card.open_requested.connect(self.open_requested.emit)
             self._cards[device.did] = card
             grid.addWidget(card, index // _CARD_COLUMNS, index % _CARD_COLUMNS)
@@ -204,18 +215,36 @@ class StatusPanelDialog(OverlayDialog):
         grid.setColumnStretch(_CARD_COLUMNS, 1)
         return grid
 
-    def _toggle(self, card: DeviceCard, did: str, state) -> None:
-        """面板内点开关：乐观翻转按钮，真实下发交给主窗口。"""
-        next_state = not bool(state) if state is not None else None
-        if next_state is not None:
-            card.set_power_state(next_state)
+    def _toggle(self, did: str) -> None:
+        """面板内点开关：乐观翻转按钮并置忙，真实下发交给主窗口。"""
+        if did in self._busy:
+            return
+        card = self._cards.get(did)
+        state = self._states.get(did)
+        self._busy.add(did)
+        if card is not None:
+            if state is not None:
+                card.set_power_state(not state)
+            card.set_busy(True)
         self.power_toggled.emit(did)
 
     def update_power(self, did: str, state: bool) -> None:
-        """主窗口回填真实开关结果。"""
+        """主窗口回填轮询得到的真实开关值（不结束在途请求）。"""
+        self._states[did] = state
         card = self._cards.get(did)
         if card is not None:
             card.set_power_state(state)
+
+    def finish_power(self, did: str, state: bool | None) -> None:
+        """一次开关请求结束：成功回填新值，失败回填回滚值，并解除忙碌。"""
+        self._busy.discard(did)
+        if state is not None:
+            self._states[did] = state
+        card = self._cards.get(did)
+        if card is not None:
+            if state is not None:
+                card.set_power_state(state)
+            card.set_busy(False)
 
     def _make_row(self, row: dict) -> QWidget:
         """耗材等非开关条目：图标 + 名称/副标题 + 右侧电量环。"""

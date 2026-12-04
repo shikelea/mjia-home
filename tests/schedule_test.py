@@ -145,7 +145,7 @@ devs = [
 ]
 
 schedule_store.save([{
-    "id": "r1", "did": "d1", "time": "07:00", "action": "on",
+    "id": "r1", "did": "d1", "time": datetime.now().strftime("%H:%M"), "action": "on",
     "enabled": True, "last_fired": "",
 }])
 
@@ -184,7 +184,9 @@ def pump(seconds=2.0, until=None):
 
 pump(until=lambda: len(calls) >= 1)
 assert calls == [("d1", True)], f"定时未按规则写开关: {calls}"
-pump(0.3)
+# The worker call precedes its queued GUI completion. Wait for the observable
+# state instead of assuming the callback always arrives within 300 ms.
+pump(until=lambda: win._known_power.get("d1") is True and not win._schedule_pending)
 # 成功后：内存规则记为今天已执行，且界面记忆同步
 assert win._known_power["d1"] is True, "定时执行后未回写开关记忆"
 today = datetime.now().strftime("%Y-%m-%d")
@@ -198,7 +200,7 @@ assert len(calls) == 1, f"同一规则被重复执行: {calls}"
 
 # 失败路径：清掉 last_fired，模拟服务抛异常
 schedule_store.save([{
-    "id": "r2", "did": "d2", "time": "07:00", "action": "off",
+    "id": "r2", "did": "d2", "time": datetime.now().strftime("%H:%M"), "action": "off",
     "enabled": True, "last_fired": "",
 }])
 win._reload_schedules()
@@ -212,7 +214,7 @@ class _BrokenService:
 
 win._service = _BrokenService()
 win._run_schedule_rule(win._scheduler.rules()[0])
-pump(1.0)
+pump(until=lambda: not win._schedule_pending)
 # 失败不写 last_fired，且不会卡在 pending 里导致后续永远不执行
 assert win._schedule_pending == set(), f"失败后 pending 未清理: {win._schedule_pending}"
 assert [r for r in schedule_store.load() if r["id"] == "r2"][0]["last_fired"] == ""

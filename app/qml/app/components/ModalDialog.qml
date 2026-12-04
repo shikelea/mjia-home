@@ -1,56 +1,70 @@
 import QtQuick
+import QtQuick.Controls
 
-// 居中模态对话框底座：遮罩 + 居中实体面板 + 缩放淡入。
+// 居中模态对话框底座：由窗口 Overlay 管理层级、焦点和输入隔离。
 // 配色用 panel* 系列（跟随深浅主题），与玻璃浮层区分。
 // 通用控件（ModalTitle/ModalHint/ModalInput/ModalButton）是同目录的独立文件。
-Rectangle {
+Item {
     id: modal
 
     property bool open: false
     default property alias content: panelContent.data
     property real panelWidth: 420
     property string title: ""
+    readonly property Item contentItem: panelContent
+    readonly property bool modalActive: popup.visible
 
     anchors.fill: parent
-    visible: open || mask.opacity > 0
-    color: "transparent"
 
     onOpenChanged: {
-        if (open) { mask.opacity = 1; panel.scale = 1; panel.opacity = 1 }
-        else { mask.opacity = 0; panel.scale = 0.94; panel.opacity = 0 }
+        if (open) popup.open()
+        else popup.close()
     }
 
-    Rectangle {
-        id: mask
-        anchors.fill: parent
-        color: Qt.rgba(0, 0, 0, 0.35)
-        opacity: 0
-        MouseArea { anchors.fill: parent; onClicked: modal.close_() }
-        Behavior on opacity { NumberAnimation { duration: 180 } }
-    }
-
-    Rectangle {
-        id: panel
-        width: Math.min(modal.panelWidth, parent.width - 40)
-        height: panelContent.implicitHeight + 40
+    Popup {
+        id: popup
+        objectName: "modalPopup"
+        parent: Overlay.overlay
         anchors.centerIn: parent
-        radius: 16
-        color: Theme.panelBg
-        border.width: 1
-        border.color: Theme.panelBorder
-        scale: 0.94
-        opacity: 0
+        width: Math.min(modal.panelWidth, parent ? parent.width - 40 : modal.panelWidth)
+        height: Math.min(panelContent.implicitHeight + 40,
+                         parent ? Math.max(1, parent.height - 40) : panelContent.implicitHeight + 40)
+        padding: 20
+        modal: true
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        onAboutToHide: modal.open = false
 
-        Behavior on scale { NumberAnimation { duration: 180; easing.type: Easing.OutCubic } }
-        Behavior on opacity { NumberAnimation { duration: 180 } }
+        Overlay.modal: Rectangle { color: Qt.rgba(0, 0, 0, 0.35) }
+        background: Rectangle {
+            radius: 16
+            color: Theme.panelBg
+            border.width: 1
+            border.color: Theme.panelBorder
+        }
 
-        Column {
-            id: panelContent
-            anchors.left: parent.left
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.margins: 20
-            spacing: 12
+        enter: Transition {
+            NumberAnimation { property: "opacity"; from: 0; to: 1; duration: 180 }
+            NumberAnimation { property: "scale"; from: 0.94; to: 1; duration: 180; easing.type: Easing.OutCubic }
+        }
+        exit: Transition {
+            NumberAnimation { property: "opacity"; to: 0; duration: 180 }
+            NumberAnimation { property: "scale"; to: 0.94; duration: 180 }
+        }
+
+        contentItem: Flickable {
+            objectName: "modalContentScroll"
+            contentWidth: width
+            contentHeight: panelContent.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            flickableDirection: Flickable.VerticalFlick
+            ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+            Column {
+                id: panelContent
+                width: parent.width
+                spacing: 12
+            }
         }
     }
 

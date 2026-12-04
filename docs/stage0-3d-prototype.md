@@ -1,45 +1,86 @@
 # 阶段 0 结论：3D 户型视觉原型
 
-状态：**通过，并按 3D 参考图（磨砂玻璃 + 组合家具）重做了一轮**。原型代码在 `app/qml/prototype/`，独立于主程序运行，不接 `app/core`。
+状态：**2026-11-25 按用户提供的 2800×1840 参考图重建；2026-11-26 完成成套 GLB 家具接入及实际 D3D11 整屋渲染验证**。
+默认窗口为 1400×920，使用真实 QtQuick3D 几何；附件不参与运行，不作为背景贴图。
+这是固定样板户型的视觉实现。阶段 7 已接入本地编辑器和存储，但真实家庭户型数据及房间/设备映射仍未完成。
 
 ```
 .venv\Scripts\python.exe app/qml/prototype/main.py
 ```
 
-## 四项验收结果
+独立预览不加载业务服务、账号或网络；完整应用使用 `run.py --frontend qml`，登录后显示同一个场景。
+拖拽旋转、滚轮缩放、双击复位，左下设置或 `Ctrl+,` 展开视图工具；默认静止且隐藏样例设备标记。
+
+可重复截图：
+
+```powershell
+.venv\Scripts\python.exe app/qml/prototype/main.py --shot .shots/home-3d-assets-final.png
+# 可覆盖窗口与相机，用于对照标定
+.venv\Scripts\python.exe app/qml/prototype/main.py --width 1400 --height 920 --pitch -39.5 --yaw 45 --shot .shots/home-3d-check.png
+```
+
+`--mag` 可覆盖自动取景。截图入口等待选用模型加载，输出 `[assets] loaded=...` 诊断；加载超时、导入错误、截图保存失败或 QML 告警均返回非零。非法输出目录在启动窗口前报错。
+
+## 2026-11-26 家具资产接入结果
+
+140 个 CC0 原始 GLB 已入库，16 类映射生成独立蓝灰材质变体，样板实际摆放 14 类、21 个家具实例。默认 `FloorPlan3D.assetTypes` 选择四类家电，样板实际加载 `stove`、`washing_machine`、`toilet` 3 个 GLB 实例；其余 18 个软装和柜体使用圆角程序化 `Furniture.qml`，保证床、沙发和柜体轮廓连续。`AssetFurniture.preferAsset` 可由图库或户型覆盖为模型。原件保留不改，包围盒在离线导入时按完整场景计算，运行时读取 manifest 并适配尺寸；缺文件、坏元数据和导入错误均回退到程序化组件。
 
 | 验证项 | 结果 | 证据 |
 | --- | --- | --- |
-| 玻璃墙重叠时的透明排序 | 可接受 | 默认视角与 135°/225° 反向视角下均无闪错、无错位 |
-| 全屏 3D + 浮层性能 | 100 FPS | 1280×720、D3D11、MSAA High |
-| 保存 .qml 热更新 | 生效 | 进程内实测 `_reload` 被调用 1 次，延迟约 0.18s |
-| 观感是否接近参考图 | 是 | 磨砂墙 + 开口 + 组合家具 + 近侧淡出，见 `.shots/ref3d_02.png` |
+| 源码原生整屋渲染 | 通过 | PySide6 6.12、1400×920、D3D11；`.shots/home-3d-soft-furniture-final.png`，CLI `loaded=3/21 errors=[]`，无 QML 告警、退出码 0；production 假服务 smoke 的 header `opacity=1`、3/21 catalog preferred、18 soft fallback |
+| 资产导入与运行合同 | 通过 | `scene_glb_test`、`scene_assets_test`；140 个原件及变体哈希、层级整体包围盒、高柜尺寸、旋转后贴地居中与回退释放 |
+| 完整回归（2026-11-26 家具接入时） | 通过 | 当时 21 个隔离脚本全部通过，不访问真实账号或配置；阶段 7 后续新增用例，当前全套为 24 个 |
+| 本轮 wheel 分发 | 待重建 | 旧 wheel 的 `21/21 模型、0 回退` 证据来自视觉修复前版本；需按 soft-furniture 默认策略重建后再核验资源字节与清洁解包 D3D11 渲染 |
+
+本轮没有执行 Nuitka 完整构建，也没有重新做 FPS 基准；项目最低声明 PySide6 6.7 尚未单独实机验收。
+
+## 2026-11-25 视觉基线验证记录
+
+| 验证项 | 结果 | 证据 |
+| --- | --- | --- |
+| 原生渲染与构图 | 通过 | 1400×920、D3D11、MSAA VeryHigh，实际截图 `.shots/home-3d-reference.png`，无 QML 告警 |
+| 输入与窗口适配 | 通过 | 原生窗口实测拖拽、滚轮正向缩放、双击复位、设置/Escape；1000×720 重新取景 |
+| 场景与几何合同 | 通过 | `scene_geometry_test`、`scene_furniture_test`、`scene_runtime_test`；不访问真实配置或账号 |
+| 热更新 | 通过 | 主窗口/独立预览监听 `prototype` 与共享 `scene`；保存仅替换一个窗口，独立桌面组件不受影响 |
+| 历史分发基线（视觉修复前） | 通过 wheel 验证 | 28 个 QML/JS 与源码逐字节一致，含 Python 几何模块；解包后实际 D3D11 截图成功；该包不含当前 soft-furniture 默认策略 |
+
+该次视觉基线未重做 FPS 基准或 Nuitka 完整产物验证。早期原型的 1280×720 / 100 FPS 记录不能代表当前圆角网格、AO 和阴影配置。
 
 ## 视觉语言（对齐参考图）
 
 参考图的核心是**「剖开的玻璃盒子」**：墙体是磨砂半透明面板、没有竖挺，只有顶边一条亮白线；
-近相机一侧的墙几乎消失，让视线直接进屋；窗和门是真正的开口，用白色细框勾出；
+近相机一侧的墙温和淡出，让视线直接进屋；窗和门是真正的开口，用白色细框勾出；
 家具是多部件组合（沙发有坐垫/靠背/扶手，床有床垫/枕头/被子，桌有腿，椅有靠背）；
-光照是冷蓝环境光 + 室内暖光，无硬阴影。
+光照是冷蓝环境光 + 室内暖光、低强度软阴影与 AO。背景按参考采样绘制纵向蓝渐变和中央亮度分布。
 
 ### 数据模型
 
 ```
-walls[]:      { x1, z1, x2, z2, kind: "exterior"|"interior",
-                openings: [{ type: "window"|"door", at: 0~1, w, h, sill? }] }
+floor:        { w, d, color, outline?: [{x,z}],
+                regions?: [{id, color, outline: [{x,z}]}] }
+walls[]:      { x1, z1, x2, z2, kind: "exterior"|"interior"|"solid",
+                color?, alpha?, edgeAlpha?, thickness?, height?, mullions?, nearFade?, panels?,
+                openings: [{ type: "window"|"door", at: 0~1, w, h, sill?, mullions? }] }
 furniture[]:  { type, cx, cz, w, d, h, rot, color }
 ```
 
 `openings.at` 是开口中心在墙长上的比例，这样墙段长度改了开口位置不会漂。
-`furniture.type` 决定用哪些基元组合；未识别类型退化为单方块。
-**阶段 7 编辑器必须支持 `openings` 和 `type`**——这是参考图带来的新要求。
+`furniture.type` 在 `assetTypes` 命中时选择 GLB，或在 `preferAsset` 为假时选择程序化圆角家具；未识别类型退化为单方块。真实 GLB 使用离线固定配色，`color` 当前只影响回退家具。默认样板只将家电作为模型展示；阶段 7 编辑器能选择家具类型，但还没有提供 GLB/程序化模型的实例切换或材质编辑。
+**阶段 7 的数据合同已覆盖 `openings` 和家具 `type`**——这是参考图带来的新要求。当前编辑器可添加开口并从类型目录放置家具，但还不能编辑单个开口或任意户型轮廓。
 
 ### 组件
 
-- `GlassWall.qml`：把墙沿长度切成若干实心段，窗段再拆成窗台下方 + 窗楣上方；
-  顶边亮线整条画；窗/门框用细 Cube 拼成。段数 = 开口数 × 2 + 1，性能无压力。
-- `Furniture.qml`：`Loader3D` 按 type 分派，`Part`/`Rod` 两个内联组件分别生成 Cube/Cylinder。
-  部件按 role 用 `Qt.darker`/`Qt.lighter` 做明暗，不引入第二种色相。
+- `FloorPlan3D.qml`：接收可注入的 `floorPlan`，管理视角、取景、光照与交互；默认使用样板 JS。
+- `GlassWall.qml`：把墙按开口左右边界切片，再减去纵向开口并集，处理越界和相交开口；
+  顶边与窗框使用细 Cube，不受光照影响，玻璃不投实心阴影。
+- `AssetFurniture.qml`：按目录加载 GLB，使用离线整体包围盒居中、贴地、修正朝向并适配尺寸；`preferAsset` 允许场景按实例覆盖，成功加载后释放程序化回退。
+- `app.scene_assets` / `app.qmlbridge.asset_catalog`：前者是无 Qt 的单一选型表，后者校验 manifest 并为 QML 提供本地路径、包围盒和朝向。
+- `Furniture.qml`：资源缺失、元数据无效或 GLB 失败时，`Loader3D.sourceComponent` 按 type 懒加载 16 类程序化家具；
+  `MetricModel` 统一局部坐标换算，`RoundedPart`/`Rod`/`Ellipsoid`/`FourLegs` 共用几何与材质约定。
+- `app.qmlbridge.scene_geometry`：`FloorGeometry` 用耳切法生成凹轮廓厚底板并拒绝自交/自接触，
+  `RoundedBoxGeometry` 生成家具圆角；薄桌面各轴单独限制半径，能保留水平胶囊轮廓。
+- `app/qml/scene`：共享无业务依赖的头部与视图工具。主应用的温度来自真实设备，未知天气/空气等显示 `--`；
+  参考中的 7°/27.5/50%/优仅用于独立演示。
 
 ### 近侧淡出的坐标约定（踩过坑）
 
@@ -53,17 +94,17 @@ furniture[]:  { type, cx, cz, w, d, h, rot, color }
 
 ### 1. 相机：正交 magnification 是「放大倍数」，不是视锥尺寸
 
-`OrthographicCamera` 的正交视锥高度 = `2 / magnification`。1 单位 = 1 厘米。
+本项目 1 世界单位 = 1 厘米。当前 Qt/D3D11 的截图标定表明，投影长度近似为
+`世界厘米 × magnification` 个逻辑像素，不能把早期文档的 `2 / magnification` 当作世界视锥高度。
 
-- 视口高 720px 时 `mag = 0.7` 让 10×7m 户型充满画面且留边（0.8 略溢出、0.5 只占一半）；
-- 嵌入主界面后视口变矮，必须按 `mag = 0.7 × (effHeight / 720) / zoom` 缩放，
-  否则场景被裁掉一半。`effHeight` 由宿主通过 `viewportBaseHeight` 显式传入
-  （`view.height` 首帧为 0，直接用会报 `magnification must be greater than zero`）。
+现在先投影轮廓的地板底部及墙顶，按视口宽高同时约束倍率；`zoom` 乘以自动倍率，值越大画面越大。
+首帧最小倍率限制为 0.01，避免零尺寸告警；不再使用原先反向的 `/ zoom`。
 
-### 2. 相机装配：pivot → camera，不要用 `lookAt()`
+### 2. 相机装配：yaw pivot → pitch node → camera
 
 `lookAt()` 是方法调用，QML 的 `eulerRotation` 绑定无法使用方法返回值。
-正确做法是把相机作为 pivot 的子节点放在 +Z 轴，pivot 绕 X 轴转俯角、绕 Y 轴转偏航。
+相机放在局部 +Z，分别用父节点绕 Y 转偏航、子节点绕 X 转俯角。不能把两个旋转写在同一个节点后
+假定其顺序：Qt 的 Euler 顺序会让左右等轴边产生不对称斜率，与参考图不符。
 
 另一处早期 bug：写成 `eulerRotation.x: -root.camPitch`，而 `camPitch` 本身已是负数，
 负负得正导致相机抬头看天、3D 一片空白。
@@ -87,21 +128,33 @@ furniture[]:  { type, cx, cz, w, d, h, rot, color }
 - 它是普通函数调用，QML 无法据此建立依赖，相机一转动绑定就过期。
   必须用一个每帧递增的属性（`projTick`）手动驱动重算。
 
-### 6. 家具与墙体完全程序化，不需要 glTF 管线
+### 6. Python 圆角几何与 Qt 渲染线程
 
-单色无纹理 → 全部用 `#Cube`/`#Cylinder` 拼出来。一个户型约 150~250 个方块，QtQuick3D 轻松处理。
-改家具尺寸、颜色只改一个数字，热更新即可见。第一版不引入任何模型文件。
+底板、墙和回退家具由程序化几何生成，正式家具加载随程序分发的本地 GLB；无需外部纹理或附件路径。自定义几何的公开尺寸为米，顶点输出已是厘米，
+模型 `scale` 必须保持 1；内置 `#Cube`/`#Cylinder` 仍按基元规则缩放。
+
+主应用和独立预览加载任何场景前必须调用 `register_scene_types()`。Python `QQuick3DGeometry` 与
+threaded render loop 曾在实际 D3D11 渲染中发生同步等待，因此两个入口默认使用 `QSG_RENDER_LOOP=basic`，
+保留硬件渲染。只做组件测试不能替代原生窗口截图验收。
 
 ## 对后续阶段的影响
 
-- **阶段 8（3D 数据驱动）** 的渲染层可以直接沿用 `FloorPlan3D.qml` + `GlassWall.qml` + `Furniture.qml`，
-  只需把 `Plan.plan` 换成从 Python 注入的属性。
-- **阶段 7（2D 编辑器）** 的范围要加两项：墙上开窗/开门（`openings`），家具从目录选类型（`type`）。
-  这是参考图带来的硬要求，不是可选项。
-- 透明排序没有成为问题，因此**不需要**为此降级为不模糊的半透明方案。
+- **阶段 8（3D 数据驱动）** 的渲染层可以直接沿用 `FloorPlan3D.qml` + `GlassWall.qml` + `AssetFurniture.qml`，
+  已提供 `floorPlan` 注入口，后续仍需定义持久化格式、迁移规则与真实设备锚点。
+- **阶段 7（2D 编辑器）** 已沿用此数据合同并接入本地 v1 存储；现阶段仍需完善开口/轮廓编辑、稳定对象 ID 和真实家庭户型映射，详见[阶段 7](stage7-floor-plan-editor.md)。
+- 当前默认视角已实际验收；更多硬件、任意旋转角和透明叠层仍需持续验证。
+
+## 外部家具模型
+
+首批 140 个官方 Kenney Furniture Kit GLB 已随源码加入 `app/qml/assets/kenney_furniture/`，包内许可证明确为 CC0 1.0。原件总量约 1.9 MB，manifest 为每个文件记录 SHA-256 与默认场景整体包围盒，16 个选用模型另生成蓝灰材质变体。家具类型映射和统一包装已接入完整样板场景，程序化组件保留作异常/未映射类型回退。
+
+不能用 `RuntimeLoader.bounds` 的局部结果直接推导多节点家具比例：高柜曾因此放大。当前离线工具组合节点层级的 TRS 或矩阵、遍历实际顶点计算整体范围；运行时先居中落地，再修正朝向，最后缩放到户型米制尺寸。完整场景包围盒、0/±90/180° 朝向修正及贴地居中已有回归覆盖。
+
+来源和再加入模型的许可核查见 [场景资产库](scene-assets.md)。
 
 ## 遗留问题
 
 - 玻璃墙无真实模糊。参考图那种磨砂质感目前靠低不透明度 + 高 roughness 近似，
-  要做真正的毛玻璃需要 `MultiEffect` 叠在 `View3D` 上，性能尚未测量。
-- `.shots/` 目录曾出现工作区写入被拒（Windows 文件权限），已用 DSH 诊断脚本修复并验证。
+  玻璃的空间折射/模糊尚未实现，不能用整幅 `View3D` 后处理模糊冒充逐墙毛玻璃。
+- 家具使用成套低多边形模型，与参考图的软包曲面、胶囊茶几、局部阴影和细微材质仍有差异，不宣称逐像素完全相同。
+- 真实家庭户型导入、账号/房间/设备映射尚未实现；当前本地存储使用静态样板的数据合同，默认不显示样例设备锚点。

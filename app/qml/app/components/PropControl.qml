@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 
 // 单个属性控件：按 PropVM.kind 分派，规则镜像 app/ui/prop_widgets.build_prop_section。
 //   switch  → 开关行（bool 可写）
@@ -11,9 +12,14 @@ import QtQuick.Controls
 Item {
     id: ctl
 
-    required property var prop
+    // Repeater can briefly clear modelData while replacing an async detail
+    // result. Keep the Loader empty during that transition rather than
+    // evaluating a transient null property against the component selector.
+    property var prop: null
     // 详情 VM，写入用
     required property var detail
+    // 还没读到当前值：开关不知道该翻到哪边，不能猜着写
+    readonly property bool valueKnown: !!ctl.prop && ctl.prop.loaded
 
     implicitHeight: loader.item ? loader.item.implicitHeight : 0
     height: implicitHeight
@@ -22,6 +28,7 @@ Item {
         id: loader
         width: parent.width
         sourceComponent: {
+            if (!ctl.prop) return undefined
             switch (ctl.prop.kind) {
             case "switch": return switchComp
             case "enum": return enumComp
@@ -56,12 +63,18 @@ Item {
         border.color: Theme.panelBorder
 
         Row {
+            id: switchLabels
             anchors.left: parent.left
+            anchors.right: parent.right
             anchors.leftMargin: 14
+            anchors.rightMargin: 70
             anchors.verticalCenter: parent.verticalCenter
             spacing: 10
             Text {
+                id: switchLabel
                 text: ctl.prop.label
+                width: Math.min(implicitWidth, switchLabels.width * 0.65)
+                elide: Text.ElideRight
                 color: Theme.panelText
                 font.pixelSize: 13
                 font.bold: true
@@ -69,6 +82,8 @@ Item {
             }
             Text {
                 text: ctl.prop.display
+                width: Math.max(0, switchLabels.width-switchLabel.width-10)
+                elide: Text.ElideRight
                 color: Theme.panelTextDim
                 font.pixelSize: 12
                 anchors.verticalCenter: parent.verticalCenter
@@ -77,6 +92,8 @@ Item {
 
         // 右侧开关胶囊
         Rectangle {
+            objectName: "propSwitch_" + ctl.prop.name
+            opacity: ctl.enabled && ctl.valueKnown ? 1.0 : 0.45
             anchors.right: parent.right
             anchors.rightMargin: 14
             anchors.verticalCenter: parent.verticalCenter
@@ -96,6 +113,8 @@ Item {
 
         TapHandler {
             id: tap
+            // 离线时整个控件 disabled；值未知时不响应，避免把「未读到」当成「关」写成开
+            enabled: ctl.valueKnown && !ctl.prop.busy
             onTapped: ctl.detail.write(ctl.prop.name, !(ctl.prop.value === true))
         }
         Behavior on color { ColorAnimation { duration: 120 } }
@@ -118,15 +137,16 @@ Item {
             anchors.margins: 12
             spacing: 6
 
-            Row {
+            RowLayout {
+                width: parent.width
                 spacing: 8
-                SectionLabel { text: ctl.prop.label }
-                ValueText { text: ctl.prop.display }
+                SectionLabel { text: ctl.prop.label; Layout.fillWidth: true; elide: Text.ElideRight }
+                ValueText { text: ctl.prop.display; Layout.maximumWidth: parent.width * 0.45; elide: Text.ElideRight }
                 BusyIndicator {
                     width: 14; height: 14
                     running: ctl.prop.busy
                     visible: running
-                    anchors.verticalCenter: parent.verticalCenter
+                    Layout.alignment: Qt.AlignVCenter
                 }
             }
 
@@ -140,10 +160,18 @@ Item {
                        ? Number(ctl.prop.value) : ctl.prop.min
                 // 拖动中不写入，松手才写，避免连发请求。
                 // Qt 6 的 Slider 没有 released 信号，用 pressed 变 false 代替。
+                // 只按住手柄不动、松开时值没变，不写入
+                property bool userMoved: false
+                onMoved: userMoved = true
                 onPressedChanged: {
-                    if (!pressed) {
-                        ctl.detail.write(ctl.prop.name, Number(value.toFixed(ctl.prop.decimals)))
+                    if (pressed) {
+                        userMoved = false
+                        return
                     }
+                    const next = Number(value.toFixed(ctl.prop.decimals))
+                    if (userMoved && (!ctl.valueKnown || next !== Number(ctl.prop.value)))
+                        ctl.detail.write(ctl.prop.name, next)
+                    userMoved = false
                 }
                 enabled: !ctl.prop.busy
             }
@@ -177,8 +205,8 @@ Item {
                     Rectangle {
                         required property var modelData
                         readonly property bool active: ctl.prop.value === modelData.value
-                        width: optLabel.implicitWidth + 20
-                        height: 30
+                        width: Math.min(parent.width, optLabel.implicitWidth + 20)
+                        height: Math.max(30, optLabel.implicitHeight + 12)
                         radius: 15
                         color: active ? Theme.accent : Qt.rgba(1, 1, 1, 0.1)
                         border.width: 1
@@ -187,11 +215,15 @@ Item {
                             id: optLabel
                             anchors.centerIn: parent
                             text: parent.modelData.label
+                            width: Math.min(implicitWidth, parent.width-20)
+                            wrapMode: Text.Wrap
+                            horizontalAlignment: Text.AlignHCenter
                             color: parent.active ? "#ffffff" : Theme.panelText
                             font.pixelSize: 12
                         }
                         TapHandler {
-                            onTapped: ctl.detail.write(ctl.prop.name, parent.modelData.value)
+                            // 已选中的选项再点一次不重复下发
+                            onTapped: if (!parent.active) ctl.detail.write(ctl.prop.name, parent.modelData.value)
                         }
                         Behavior on color { ColorAnimation { duration: 120 } }
                     }
@@ -209,7 +241,7 @@ Item {
         border.width: 1
         border.color: Theme.panelBorder
 
-        Row {
+        RowLayout {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.leftMargin: 14
@@ -218,11 +250,11 @@ Item {
             spacing: 10
             SectionLabel {
                 text: ctl.prop.label
-                anchors.verticalCenter: parent.verticalCenter
+                Layout.maximumWidth: parent.width * 0.4
+                elide: Text.ElideRight
             }
             Rectangle {
-                anchors.verticalCenter: parent.verticalCenter
-                width: parent.width - 120
+                Layout.fillWidth: true
                 height: 30
                 radius: 6
                 color: Theme.panelBg
@@ -235,7 +267,14 @@ Item {
                           ? String(ctl.prop.value) : ""
                     color: Theme.panelText
                     font.pixelSize: 12
-                    onEditingFinished: ctl.detail.write(ctl.prop.name, text)
+                    clip: true
+                    // 失焦也会触发 editingFinished：只有内容真的改了才写入
+                    onEditingFinished: {
+                        const current = ctl.prop.value !== null && ctl.prop.value !== undefined
+                            ? String(ctl.prop.value) : ""
+                        if (text !== current)
+                            ctl.detail.write(ctl.prop.name, text)
+                    }
                 }
             }
         }
@@ -250,7 +289,7 @@ Item {
         border.width: 1
         border.color: Theme.panelBorder
 
-        Row {
+        RowLayout {
             anchors.left: parent.left
             anchors.right: parent.right
             anchors.leftMargin: 14
@@ -259,18 +298,17 @@ Item {
             spacing: 10
             Text {
                 text: ctl.prop.label
+                Layout.maximumWidth: parent.width * 0.55
+                elide: Text.ElideRight
                 color: Theme.panelTextDim
                 font.pixelSize: 12
-                anchors.verticalCenter: parent.verticalCenter
             }
-            Item { width: 1; height: 1 }
             Text {
-                anchors.verticalCenter: parent.verticalCenter
                 text: ctl.prop.display
                 color: Theme.panelText
                 font.pixelSize: 12
                 elide: Text.ElideRight
-                width: parent.width - 160
+                Layout.fillWidth: true
                 horizontalAlignment: Text.AlignRight
             }
         }

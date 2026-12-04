@@ -16,8 +16,8 @@
    进程退出时守护线程随进程结束，不会再有
    "QThread: Destroyed while thread is still running" 的中止。
 2. 曾从 worker 线程直接 `Signal.emit()` 回主线程，退出阶段偶发访问越界。
-   现在 worker **只把结果塞进一个线程安全队列**，由主线程上的 QTimer
-   每 16ms 取走并执行回调——不跨线程发信号，不依赖 Qt 的排队连接时序。
+   worker **只把结果塞进一个线程安全队列**，由主线程上的 QTimer
+   在有任务时取走并执行回调，全部投递后停止——不从 worker 发 Qt 信号。
 
 **队列带优先级**：同一个串行队列里既有"用户点了开关，在等结果"这种
 必须快的活，也有"抓图标、查产品页中文名"这种可以慢的杂活。纯 FIFO
@@ -37,10 +37,11 @@ import itertools
 import logging
 import queue
 import threading
+import time
 from collections.abc import Callable
 from typing import Any, NamedTuple
 
-from PySide6.QtCore import QObject, QTimer
+from PySide6.QtCore import QMetaObject, QObject, QThread, QTimer, Qt, Slot
 
 logger = logging.getLogger(__name__)
 
@@ -49,14 +50,33 @@ PRIORITY_CONTROL = 0
 PRIORITY_DATA = 1
 PRIORITY_IDLE = 2
 
-# 结果投递间隔：16ms ≈ 一帧，用户完全感知不到，同时避免空转
+# 有未完成任务时检查结果，空闲时关闭定时器。
 _DELIVER_INTERVAL_MS = 16
+_DELIVER_BATCH_SIZE = 64
 
 
 class _Task(NamedTuple):
     fn: Callable[[], Any]
     on_success: Callable[[Any], None] | None
     on_error: Callable[[Exception], None] | None
+    handle: "JobHandle"
+    queued_at: float
+
+
+class JobHandle:
+    """Cooperative cancellation/deadline at task boundaries; never kills I/O."""
+
+    def __init__(self, deadline: float | None = None):
+        self._cancelled = threading.Event()
+        self.deadline = deadline
+
+    def cancel(self) -> None:
+        self._cancelled.set()
+
+    @property
+    def cancelled(self) -> bool:
+        return self._cancelled.is_set() or (
+            self.deadline is not None and time.monotonic() >= self.deadline)
 
 
 class JobExecutor(QObject):
@@ -80,13 +100,15 @@ class JobExecutor(QObject):
         self._stop = threading.Event()
         # 结果队列：(回调, 值)；worker 只入队，主线程定时器负责执行
         self._results: queue.Queue = queue.Queue()
+        self._submission_lock = threading.Lock()
+        self._pending_results = 0
+        self._delivery_start_pending = False
         self._thread = threading.Thread(
             target=self._work_loop, name="mihome-jobs", daemon=True)
         # 定时器必须属于主线程（本对象在界面层创建，即主线程）
         self._timer = QTimer(self)
         self._timer.setInterval(_DELIVER_INTERVAL_MS)
         self._timer.timeout.connect(self._deliver_results)
-        self._timer.start()
         self._thread.start()
 
     def submit(
@@ -95,8 +117,33 @@ class JobExecutor(QObject):
         on_success: Callable[[Any], None] | None = None,
         on_error: Callable[[Exception], None] | None = None,
         priority: int = PRIORITY_DATA,
-    ) -> None:
-        self._queue.put((priority, next(self._seq), _Task(fn, on_success, on_error)))
+        *, deadline: float | None = None,
+    ) -> JobHandle:
+        handle = JobHandle(deadline)
+        with self._submission_lock:
+            if self._stop.is_set():
+                handle.cancel()
+                return handle
+            self._pending_results += 1
+            self._queue.put((priority, next(self._seq),
+                             _Task(fn, on_success, on_error, handle, time.monotonic())))
+        if QThread.currentThread() == self.thread():
+            self._start_delivery()
+        else:
+            with self._submission_lock:
+                schedule_start = not self._delivery_start_pending
+                self._delivery_start_pending = True
+            if schedule_start:
+                QMetaObject.invokeMethod(
+                    self, "_start_delivery", Qt.ConnectionType.QueuedConnection)
+        return handle
+
+    @Slot()
+    def _start_delivery(self) -> None:
+        with self._submission_lock:
+            self._delivery_start_pending = False
+        if not self._stop.is_set() and not self._timer.isActive():
+            self._timer.start()
 
     def shutdown(self, wait: float = 0.0) -> None:
         """请求退出；默认**不阻塞等待**。
@@ -107,8 +154,9 @@ class JobExecutor(QObject):
         访问越界；不 join 反而稳定（连跑 3 次全绿）。
         需要"确保已停下"的场景（如单元测试）显式传 wait>0。
         """
-        self._stop.set()
-        self._queue.put((PRIORITY_CONTROL, next(self._seq), None))
+        with self._submission_lock:
+            self._stop.set()
+            self._queue.put((PRIORITY_CONTROL, next(self._seq), None))
         try:
             self._timer.stop()
         except Exception:
@@ -121,6 +169,10 @@ class JobExecutor(QObject):
             _priority, _seq, task = self._queue.get()
             if task is None or self._stop.is_set():
                 return
+            if task.handle.cancelled:
+                self._results.put((task.on_error, TimeoutError("任务已取消或过期")))
+                continue
+            started = time.monotonic()
             try:
                 result = task.fn()
             except Exception as exc:  # 后台线程的异常必须全部拦下转成回调
@@ -130,6 +182,11 @@ class JobExecutor(QObject):
                 self._results.put((task.on_error, exc))
             else:
                 self._results.put((task.on_success, result))
+            finally:
+                logger.debug("任务 %s queue=%.1fms run=%.1fms priority=%s",
+                             getattr(task.fn, "__name__", "task"),
+                             (started - task.queued_at) * 1000,
+                             (time.monotonic() - started) * 1000, _priority)
 
     def _deliver_results(self) -> None:
         """主线程槽：取出 worker 攒下的结果并执行回调。
@@ -140,18 +197,24 @@ class JobExecutor(QObject):
         定时器被自己的回调堵住，界面永远停在「正在获取登录二维码…」。
         推迟一拍后，回调不在定时器栈上，里面开多久的模态窗都不影响投递。
         """
-        while True:
+        for _ in range(_DELIVER_BATCH_SIZE):
             try:
                 callback, value = self._results.get_nowait()
             except queue.Empty:
-                return
+                break
+            with self._submission_lock:
+                self._pending_results -= 1
             if callback is None:
                 continue
             # singleShot(0) 保序：先入队的先执行
             QTimer.singleShot(0, self, lambda cb=callback, v=value: self._invoke(cb, v))
+        with self._submission_lock:
+            if self._pending_results == 0:
+                self._timer.stop()
 
-    @staticmethod
-    def _invoke(callback: Callable[[Any], None], value: Any) -> None:
+    def _invoke(self, callback: Callable[[Any], None], value: Any) -> None:
+        if self._stop.is_set():
+            return
         try:
             callback(value)
         except Exception:

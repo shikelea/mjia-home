@@ -3,20 +3,14 @@
 # Copyright (C) 2026 MiHome-Windows contributors
 """系统托盘控制器：常驻图标 + 菜单 + 快捷窗口编排。"""
 
-from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtGui import (
-    QAction,
-    QColor,
-    QGuiApplication,
-    QIcon,
-    QPainter,
-    QPixmap,
-)
+from PySide6.QtCore import QSize, QTimer
+from PySide6.QtGui import QAction, QGuiApplication, QIcon
 from PySide6.QtWidgets import QMenu, QSystemTrayIcon
 
 from app.core.jobs import JobExecutor
 from app.core.models import DeviceInfo
 from app.core.service import MijiaService
+from app.tray_icon import make_tray_icon
 from app.ui.tray.quick_window import TrayQuickWindow
 
 # 单击托盘后等这么久再弹快捷窗口，给双击留出识别窗口。
@@ -25,50 +19,14 @@ from app.ui.tray.quick_window import TrayQuickWindow
 _SINGLE_CLICK_DELAY_MS = 200
 
 
-def _plain_icon(path: str) -> QIcon:
-    """按多尺寸装载原始图标，保证任务栏与高 DPI 下都清晰。"""
-    base = QPixmap(path)
-    if base.isNull():
-        return QIcon()
-    icon = QIcon()
-    for size in (16, 32, 48):
-        icon.addPixmap(base.scaled(
-            size, size, Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation))
-    return icon
-
-
-def _tinted_icon(path: str, color: str) -> QIcon:
-    """把单色图形的像素整体换成指定颜色，保留原有透明度轮廓。
-
-    托盘图标是纯白房子，直接用它当蒙版染色，就不必为每种颜色
-    各准备一套图片资源。
-    """
-    base = QPixmap(path)
-    if base.isNull():
-        # 资源缺失时返回空图标，让任务栏留空总比让程序崩掉好
-        return QIcon()
-    tinted = QPixmap(base.size())
-    tinted.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(tinted)
-    painter.drawPixmap(0, 0, base)
-    painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceIn)
-    painter.fillRect(tinted.rect(), QColor(color))
-    painter.end()
-    icon = QIcon(tinted)
-    for size in (16, 32, 48):
-        icon.addPixmap(tinted.scaled(
-            size, size, Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation))
-    return icon
-
-
 class TrayController:
     """托盘图标控制器：常驻图标 + 快捷窗口 + 右键菜单。"""
 
-    def __init__(self, service: MijiaService, jobs: JobExecutor, main_window):
+    def __init__(self, service: MijiaService, jobs: JobExecutor, main_window, *, commands=None):
         self._service = service
         self._jobs = jobs
+        from app.core.commands import DeviceCommandCoordinator
+        self._commands = commands or DeviceCommandCoordinator()
         self._main = main_window
         self._pending_show = False
         # 快捷窗口设为独立顶层窗口，不随主窗口模态对话框被阻塞
@@ -82,7 +40,7 @@ class TrayController:
         _tray_icon.addFile(_icon_path, QSize(32, 32))
         _tray_icon.addFile(_icon_path, QSize(48, 48))
         self._tray = QSystemTrayIcon(_tray_icon, main_window)
-        self._tray.setToolTip("米家 - MiHome for Windows")
+        self._tray.setToolTip("米家 · mjia-home")
         self._tray.activated.connect(self._on_activated)
         # 点击瞬间快捷窗口是否已呼出，决定这次单击是开还是关。
         # 必须在点击当下取快照：托盘窗口失焦后会自动隐藏，等延迟
@@ -104,12 +62,12 @@ class TrayController:
         menu.addAction(act_manage)
         # 桌面挂件：管理 + 显隐两个入口（开关在设置里）。放在定时任务之上，
         # 与主界面「更多」菜单的顺序保持一致
-        act_board_manage = QAction("管理桌面挂件", menu)
+        act_board_manage = QAction("管理桌面组件", menu)
         act_board_manage.triggered.connect(self._on_manage_board)
         act_board_manage.setVisible(False)
         menu.addAction(act_board_manage)
         self._board_manage_action = act_board_manage
-        act_board_toggle = QAction("隐藏桌面挂件", menu)
+        act_board_toggle = QAction("隐藏桌面组件", menu)
         act_board_toggle.triggered.connect(self._toggle_board_visible)
         act_board_toggle.setVisible(False)
         menu.addAction(act_board_toggle)
@@ -144,37 +102,22 @@ class TrayController:
         choice 用于设置页的即时预览：此刻选择还没落盘，直接传进来
         才能立刻看到效果；不传则读已保存的设置。
         """
-        if isinstance(scheme, str):
-            is_light = scheme == "light"
-        else:
-            is_light = scheme == Qt.ColorScheme.Light
-        from app.core import settings_store
-
-        if choice is None:
-            choice = settings_store.get_tray_icon_color()
-        if choice == "system":
-            # 浅色任务栏配深色图形，反之亦然
-            icon_file = ("app/ui/tray_icon_light.png" if is_light
-                         else "app/ui/tray_icon.png")
-            color = None
-        else:
-            # 固定颜色统一以白色图形为底再染色，避免两套底图颜色不一致；
-            # 自定义色直接就是 #rrggbb，预设名则查表换算
-            icon_file = "app/ui/tray_icon.png"
-            color = (choice if choice.startswith("#")
-                     else settings_store.TRAY_ICON_COLORS.get(choice, "#ffffff"))
-        from app import resource_path
-        path = str(resource_path(icon_file))
-        icon = (_tinted_icon(path, color) if color
-                else _plain_icon(path))
-        self._tray.setIcon(icon)
+        self._tray.setIcon(make_tray_icon(scheme, choice))
 
     def _create_quick_window(self) -> None:
         """创建快捷窗口并接线；主题切换时整窗重建复用。"""
-        self._quick = TrayQuickWindow(self._service, self._jobs, None)
+        self._quick = TrayQuickWindow(self._service, self._jobs, None, commands=self._commands)
         self._quick.manage_requested.connect(self._on_manage)
         self._quick.open_device_requested.connect(self._on_open_device)
         self._quick.open_main_requested.connect(self._show_main)
+        # 托盘开关回传主窗口；主题切换重建窗口时同样走这里重新接线
+        report = getattr(self._main, "on_tray_power_changed", None)
+        if callable(report):
+            self._quick.power_changed.connect(report)
+
+    def tracked_dids(self) -> list[str]:
+        """托盘里的设备 did，主窗口据此把它们纳入开关轮询。"""
+        return self._quick.tracked_dids()
 
     def _emit_manage(self) -> None:
         # 经方法转发而非构造期绑定信号：retheme 重建窗口后菜单仍指向新窗口
@@ -252,7 +195,16 @@ class TrayController:
             toggle.setVisible(bool(enabled) and self._board_exists())
             if enabled:
                 toggle.setText(
-                    "隐藏桌面挂件" if self._board_visible() else "显示桌面挂件")
+                    "隐藏桌面组件" if self._board_visible() else "显示桌面组件")
+
+    def show_message(self, title: str, text: str, msecs: int = 5000) -> bool:
+        """托盘气泡/系统通知。托盘图标不可见或平台不支持时返回 False，
+        调用方改用窗口内提示。"""
+        if not self._tray.isVisible() or not QSystemTrayIcon.supportsMessages():
+            return False
+        self._tray.showMessage(
+            title, text, QSystemTrayIcon.MessageIcon.Information, msecs)
+        return True
 
     def _board_exists(self) -> bool:
         return getattr(self._main, "_board", None) is not None
@@ -273,15 +225,14 @@ class TrayController:
     def _on_open_device(self, did: str) -> None:
         # 仅打开设备详情，不呼出主窗口，避免主窗口隐藏时卡死
         self._quick.hide()
-        # 直接创建详情对话框，parent 设为 None 使其独立于主窗口显隐
-        dev = next((d for d in self._main.devices() if d.did == did), None)
-        if dev is None:
-            return
-        from app.ui.device_dialog import DeviceDetailDialog
-        dlg = DeviceDetailDialog(self._service, self._jobs, dev, None)
-        dlg.load()
-        dlg.exec()
-        dlg.deleteLater()
+        # 等托盘行的这次点击处理完再开模态详情：在详情里改名会重建托盘，
+        # 发出点击的行控件随之删除，不能让模态循环跑在它的事件里
+        QTimer.singleShot(0, lambda d=did: self._open_device_detail(d))
+
+    def _open_device_detail(self, did: str) -> None:
+        # 交给主窗口打开：parent=None 让详情独立于主窗口显隐，改名、改外显、
+        # 开关的回传仍由主窗口同步到卡片、挂件、托盘和缓存
+        self._main.open_device_detail(did, None)
 
     def set_devices(self, devices: list[DeviceInfo], known_power: dict[str, bool | None]) -> None:
         self._quick.set_devices(devices, known_power)

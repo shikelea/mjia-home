@@ -24,11 +24,10 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QLineEdit, QSizePolicy
 
-from app.siui.components.button import SiSwitchRefactor, SiToggleButtonRefactor
-
 if TYPE_CHECKING:
     from PySide6.QtWidgets import QComboBox
 
+    from app.siui.components.button import SiSwitchRefactor, SiToggleButtonRefactor
     from app.siui.components.label import SiLabelRefactor
 
 # ----------------------------------------------------------------------------
@@ -387,12 +386,29 @@ def build_palette():
 
 
 # ----------------------------------------------------------------------------
+# 应用默认字体
+# ----------------------------------------------------------------------------
+
+def base_font():
+    """Widgets 前端的应用默认字体：微软雅黑 UI 10pt，抗锯齿优先。
+
+    字号不能写进全局 QSS 的 ``*`` 规则：样式表的字体优先级高于
+    ``setFont``，会把卡片名、标题等显式字号全部压成同一个大小。
+    放在应用字体里，没有显式设置的控件照样是 10pt，显式设置的保留自己的字号。
+    """
+    from PySide6.QtGui import QFont
+
+    font = QFont("Microsoft YaHei UI", 10)
+    font.setStyleStrategy(QFont.StyleStrategy.PreferAntialias)
+    font.setHintingPreference(QFont.HintingPreference.PreferNoHinting)
+    return font
+
+
+# ----------------------------------------------------------------------------
 # 全局 QSS 生成：模板占位符 $KEY，由当前调色板填充
 # ----------------------------------------------------------------------------
 _QSS_TEMPLATE = Template("""
 * {
-    font-family: "Microsoft YaHei UI", "Segoe UI";
-    font-size: 10pt;
     color: $TEXT_PRIMARY;
 }
 
@@ -697,13 +713,15 @@ def apply_switch_theme(switch) -> None:
     switch.update()
 
 
-def themed_switch() -> SiSwitchRefactor:
+def themed_switch() -> "SiSwitchRefactor":
     """bool 属性用的开关，开启态轨道为主题色。
 
     拇指恒为白色：深浅两套主题下都是"彩色轨道 + 白点"，与主按钮的
     白字同一套语汇。之前深色主题用近黑拇指，在彩色轨道上像一块脏点
     （用户两轮反馈后统一为白）。
     """
+    from app.siui.components.button import SiSwitchRefactor
+
     switch = SiSwitchRefactor()
     apply_switch_theme(switch)
     return switch
@@ -723,8 +741,10 @@ def themed_label(text: str = "", color: str | None = None) -> "SiLabelRefactor":
     return label
 
 
-def themed_tab_button(text: str) -> SiToggleButtonRefactor:
+def themed_tab_button(text: str) -> "SiToggleButtonRefactor":
     """房间筛选 tab，选中态为主题青底深字。"""
+    from app.siui.components.button import SiToggleButtonRefactor
+
     button = SiToggleButtonRefactor()
     button.setText(text)
     # siui 按钮的默认 size hint 偏大且水平可扩展，强制固定尺寸

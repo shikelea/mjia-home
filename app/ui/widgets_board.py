@@ -50,6 +50,7 @@ from app.core.jobs import PRIORITY_CONTROL, JobExecutor
 from app.core.models import DeviceInfo
 from app.core.service import MijiaService
 from app.ui.power_button import PowerButton
+from app.ui.persistence import persist as persist_change
 from app.ui.si_theme import SiColors
 
 # 卡片与窗口的尺寸基准
@@ -88,8 +89,8 @@ _SWP_NOACTIVATE = 0x0010
 # 挂件自称：桌面上只有这一块面板，标题要让人一眼知道它是谁家的
 # 换产品名只改这两行即可
 _APP_LABEL = "米家"
-_BOARD_TITLE = f"{_APP_LABEL} · 桌面挂件"
-_BAR_TITLE = f"{_APP_LABEL}挂件"
+_BOARD_TITLE = f"{_APP_LABEL} · 桌面组件"
+_BAR_TITLE = f"{_APP_LABEL}桌面组件"
 
 
 def _board_btn_qss(palette: "_BoardPalette | None" = None) -> str:
@@ -350,7 +351,7 @@ class WidgetsBoard(QWidget):
     # 否则轮询会拿旧记忆覆盖刚点的结果
     power_changed = Signal(str, object)  # (did, bool)
 
-    def __init__(self, service: MijiaService, jobs: JobExecutor, parent=None):
+    def __init__(self, service: MijiaService, jobs: JobExecutor, parent=None, *, commands=None):
         super().__init__(parent)
         self._service = service
         self._jobs = jobs
@@ -358,7 +359,8 @@ class WidgetsBoard(QWidget):
         self._known_power: dict[str, bool | None] = {}
         self._metrics: dict[str, str | None] = {}
         # did -> 本地操作版本号：丢弃"操作前发出、操作后回来"的旧轮询结果
-        self._power_gen: dict[str, int] = {}
+        from app.core.commands import DeviceCommandCoordinator
+        self._commands = commands or DeviceCommandCoordinator()
         self._dids: list[str] = board_store.load_devices()
         # 场景快照与混排顺序：与设备一起渲染在同一个网格里
         self._scenes: list[dict] = board_store.load_scenes()
@@ -380,7 +382,7 @@ class WidgetsBoard(QWidget):
 
         self.setWindowFlags(self._window_flags())
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
-        self.setWindowTitle("米家桌面挂件")
+        self.setWindowTitle("米家桌面组件")
 
         # 展开态几何：折叠时横条贴原位，收起高度后仍能回到原位置尺寸
         self._expanded_geom: tuple[int, int, int, int] | None = None
@@ -470,10 +472,10 @@ class WidgetsBoard(QWidget):
         hl.addWidget(self._collapse_btn)
         # 管理：加号
         add_btn = self._make_tool_button(
-            "mdi.plus", "管理挂件设备", self.manage_requested.emit)
+            "mdi.plus", "管理桌面组件", self.manage_requested.emit)
         hl.addWidget(add_btn)
         # 隐藏：叉号（收起窗口但保留状态，托盘菜单可再显示）
-        hide_btn = self._make_tool_button("mdi.close", "隐藏挂件", self.hide_by_user)
+        hide_btn = self._make_tool_button("mdi.close", "隐藏桌面组件", self.hide_by_user)
         hl.addWidget(hide_btn)
         root_lay.addWidget(handle)
 
@@ -548,7 +550,7 @@ class WidgetsBoard(QWidget):
         self._dot_lay.addStretch(1)
         bar_lay.addWidget(self._dot_host, stretch=1)
         # 展开按钮：向上箭头
-        expand = self._make_tool_button('mdi.chevron-up', "展开挂件", self._expand)
+        expand = self._make_tool_button('mdi.chevron-up', "展开桌面组件", self._expand)
         bar_lay.addWidget(expand)
         self._bar.hide()
 
@@ -684,7 +686,7 @@ class WidgetsBoard(QWidget):
 
     def _save_geometry(self) -> None:
         if self._expanded_geom is not None:
-            board_store.set_geometry(*self._expanded_geom)
+            persist_change(self, board_store.set_geometry, *self._expanded_geom)
 
     # ---------- 背景色 / 置顶 ----------
 
@@ -699,9 +701,9 @@ class WidgetsBoard(QWidget):
         """
         if color is not None and not isinstance(color, str):
             return
+        if persist and not persist_change(self, board_store.set_bg, color):
+            return
         self._bg = color
-        if persist:
-            board_store.set_bg(color)
         self._palette = _BoardPalette(self._bg)
         self._apply_styles()
 
@@ -731,14 +733,13 @@ class WidgetsBoard(QWidget):
         跳到屏幕左上角。
         """
         topmost = bool(topmost)
+        if persist and not persist_change(self, board_store.set_topmost, topmost):
+            self._refresh_pin_toggle()
+            return
         if topmost == self._topmost:
-            if persist:
-                board_store.set_topmost(topmost)
             self._refresh_pin_toggle()
             return
         self._topmost = topmost
-        if persist:
-            board_store.set_topmost(topmost)
         self._apply_window_flags()
         self._refresh_pin_toggle()
 
@@ -928,10 +929,11 @@ class WidgetsBoard(QWidget):
         anim.start()
 
     def set_opacity(self, value: float, *, persist: bool = True) -> None:
-        """设定透明度；persist=True 时同步落盘（滑块拖动过程每步都落盘）。"""
-        self._opacity = _clamp_opacity(value)
-        if persist:
-            board_store.set_opacity(self._opacity)
+        """Set opacity; the manager previews without persistence and debounces saves."""
+        value = _clamp_opacity(value)
+        if persist and not persist_change(self, board_store.set_opacity, value):
+            return
+        self._opacity = value
         self._apply_opacity()
 
     def opacity(self) -> float:
@@ -966,14 +968,16 @@ class WidgetsBoard(QWidget):
     def _collapse(self) -> None:
         if self._collapsed:
             return
+        if not persist_change(self, board_store.set_collapsed, True):
+            return
         self._swap_to_collapsed()
-        board_store.set_collapsed(True)
 
     def _expand(self) -> None:
         if not self._collapsed:
             return
+        if not persist_change(self, board_store.set_collapsed, False):
+            return
         self._swap_to_expanded()
-        board_store.set_collapsed(False)
 
     def toggle_collapse(self) -> None:
         """托盘菜单「收起挂件」用：折叠时展开，已折叠直接切换。"""
@@ -1227,8 +1231,9 @@ class WidgetsBoard(QWidget):
             if key not in known:
                 new_order.append({"type": key[0], "id": key[1]})
                 known.add(key)
+        if not persist_change(self, board_store.save_order, new_order):
+            return
         self._order = new_order
-        board_store.save_order(new_order)
         self._rebuild()
 
     # ---------- 锁定 ----------
@@ -1243,13 +1248,11 @@ class WidgetsBoard(QWidget):
         否则一旦锁定、标题栏也被隐藏，用户就再也点不到任何入口。
         """
         locked = bool(locked)
+        if persist and not persist_change(self, board_store.set_locked, locked):
+            return
         if locked == self._locked:
-            if persist:
-                board_store.set_locked(locked)
             return
         self._locked = locked
-        if persist:
-            board_store.set_locked(locked)
         self._apply_locked()
 
     def _apply_locked(self) -> None:
@@ -1518,21 +1521,36 @@ class WidgetsBoard(QWidget):
         """
         self.hide()
 
-    def refresh_power(self, dids: list[str]) -> None:
-        """补拉尚未确认开关能力的设备状态（与托盘窗口同一套串行队列）。"""
-        dids = [d for d in dids if d and self._known_power.get(d) is None]
+    def refresh_power(self, dids: list[str], *, force: bool = False) -> None:
+        """补拉开关状态（与托盘窗口同一套串行队列）。
+
+        默认只补尚未确认开关能力的设备。force=True 是右键「刷新设备」：
+        重读挂件上全部在线设备，结果回传主窗口，并提示刷新结果。
+        """
+        from app.ui.toast import Toast
+
+        if force:
+            online = {d.did for d in self._devices if d.online}
+            dids = [d for d in dids if d in online]
+        else:
+            dids = [d for d in dids if d and self._known_power.get(d) is None]
         if not dids:
+            if force:
+                Toast.info(self, "桌面组件上没有可刷新的在线设备", 2500)
             return
         # 快照版本号：回来时若用户已经点过这台设备，丢弃这条旧结果
         snapshot = dict(self._power_gen)
         self._jobs.submit(
             lambda: self._service.power_states(dids),
-            on_success=lambda states, snap=snapshot: self._apply_power(states, snap),
-            on_error=lambda _: None,
+            on_success=lambda states, snap=snapshot: self._apply_power(
+                states, snap, report=force),
+            on_error=(lambda e: Toast.info(self, f"刷新失败：{e}", 4000)) if force
+            else (lambda _: None),
         )
 
     def _apply_power(self, states: dict[str, bool | None],
-                     snapshot: dict[str, int] | None = None) -> None:
+                     snapshot: dict[str, int] | None = None,
+                     report: bool = False) -> None:
         import shiboken6
 
         if not shiboken6.isValid(self):
@@ -1541,6 +1559,14 @@ class WidgetsBoard(QWidget):
                   if snapshot is None
                   or snapshot.get(d, 0) == self._power_gen.get(d, 0)}
         self._known_power.update(states)
+        if report:
+            from app.ui.toast import Toast
+
+            # 手动刷新得到的是最新值：同步给主窗口（它再推给托盘）
+            for did, state in states.items():
+                if state is not None:
+                    self.power_changed.emit(did, state)
+            Toast.info(self, f"已刷新 {len(states)} 台设备的状态", 2500)
         if self._collapsed:
             self._sync_dots()
             return
@@ -1703,10 +1729,12 @@ class WidgetsBoard(QWidget):
                 self._list_lay.takeAt(i)
                 break
 
-    def set_columns(self, value: int) -> None:
+    def set_columns(self, value: int, *, persist: bool = True) -> None:
         """设定单排最多放几张卡片（1–9），越界值落库时钳制。"""
-        self._columns = min(max(int(value), 1), 9)
-        board_store.set_columns(self._columns)
+        value = min(max(int(value), 1), 9)
+        if persist and not persist_change(self, board_store.set_columns, value):
+            return
+        self._columns = value
         if self._collapsed:
             # 折叠态宽度锚定展开宽度：改列数时横条要跟着变，
             # 否则管理窗里调完列数、收起后宽度还对不上。
@@ -1726,6 +1754,7 @@ class WidgetsBoard(QWidget):
         """点开关：已知状态时直接写反值（1 次往返）+ 乐观翻转按钮。"""
         current = self._known_power.get(did)
         if current is None:
+            self._bump_power_gen(did)
             # 状态未知（首次探测还没回来）：只能让服务端读一次再写。
             # 仍按用户操作优先级排队，避免排在轮询后面
             btn.set_busy(True)
@@ -1807,9 +1836,13 @@ class WidgetsBoard(QWidget):
         if error is not None:
             Toast.info(self, f"场景执行失败：{error}", 4000)
 
+    @property
+    def _power_gen(self):
+        return self._commands.snapshot()
+
     def _bump_power_gen(self, did: str) -> None:
         """本地操作过这台设备：让在途的旧轮询结果作废。"""
-        self._power_gen[did] = self._power_gen.get(did, 0) + 1
+        self._commands.advance(did)
 
     def apply_power_states(self, states: dict[str, bool | None]) -> None:
         """轮询读到新状态后就地更新卡片按钮，不整窗重建。"""
@@ -1963,16 +1996,16 @@ class WidgetsBoard(QWidget):
     def _show_context_menu(self, pos: QPoint) -> None:
         menu = QMenu(self)
         menu.setObjectName("appMenu")
-        menu.addAction("管理挂件设备…").triggered.connect(self.manage_requested.emit)
-        collapse_text = "展开挂件" if self._collapsed else "收起为细横条"
+        menu.addAction("管理桌面组件…").triggered.connect(self.manage_requested.emit)
+        collapse_text = "展开桌面组件" if self._collapsed else "收起为细横条"
         menu.addAction(collapse_text).triggered.connect(self.toggle_collapse)
         menu.addSeparator()
         menu.addAction("刷新设备").triggered.connect(
-            lambda: self.refresh_power(list(self._dids)))
+            lambda: self.refresh_power(list(self._dids), force=True))
         menu.addSeparator()
         lock_text = "解锁" if self._locked else "锁定"
         menu.addAction(lock_text).triggered.connect(lambda: self.set_locked(not self._locked))
-        menu.addAction("隐藏挂件").triggered.connect(self.hide)
+        menu.addAction("隐藏桌面组件").triggered.connect(self.hide)
         menu.exec(self.mapToGlobal(pos))
 
     def retheme(self) -> None:
@@ -2112,10 +2145,14 @@ class _BoardCard(QFrame):
             power_btn._apply()
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802
-        # 电源钮自己消费点击，走到这里的是卡片空白区 → 打开完整详情
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._board.open_device_requested.emit(self._did)
+        # 电源钮自己消费点击，走到这里的是卡片空白区 → 打开完整详情。
+        # 详情是模态的，在里面改名会让挂件重建、把这张卡片删掉；
+        # 所以等这次松手事件处理完再发信号，详情不在卡片自己的事件里打开
         super().mouseReleaseEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton:
+            event.accept()
+            board, did = self._board, self._did
+            QTimer.singleShot(0, board, lambda: board.open_device_requested.emit(did))
 
 
 class _SceneCard(QFrame):

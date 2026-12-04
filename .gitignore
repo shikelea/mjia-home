@@ -20,6 +20,7 @@ dist/
 build/
 build_nuitka/
 *.spec
+!tools/portable.spec
 # 构建期缓存与崩溃报告（Nuitka / pip）
 .nuitka-cache/
 .pipcache/
@@ -50,6 +51,9 @@ devices_cache.json
 # 设备图标缓存（model -> 图标 URL 映射与图片文件）
 device_icons.json
 icons/
+# QML 自带的矢量图标是源码资源，不是下载缓存。
+!app/qml/icons/
+!app/qml/icons/**
 
 # 用户个性化配置（每个人不同）
 tray.json
@@ -57,10 +61,13 @@ workbench.json
 settings.json
 board.json
 schedules.json
+orchestrations.json
 device_names.json
 product_names.json
+floor_plan.json
 # 原子写的临时残留（正常流程会被 os.replace 消费）
 *.json.tmp
+*.json.*.tmp
 
 # ---- 日志 ----
 *.log
@@ -81,3 +88,9 @@ htmlcov/
 .shots/
 .wheels/
 acl-recovery/
+
+# ---- 本机下载残留与临时调试 ----
+/pip-metadata-*/
+/pip-unpack-*/
+/urn_miot-spec-*.json
+/tests/_tmp_*.py

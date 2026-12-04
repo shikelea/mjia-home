@@ -26,9 +26,11 @@ from PySide6.QtWidgets import (
 )
 
 from app.core import name_override_store, workbench_store
+from app.core.jobs import PRIORITY_CONTROL
 from app.core.models import DeviceDetail, DeviceInfo, PropInfo
 from app.core.service import MijiaService, format_metrics_text
 from app.ui.add_drawer import AddDrawer
+from app.ui.persistence import persist
 from app.ui.prop_widgets import (
     GroupSection,
     build_prop_section,
@@ -82,10 +84,13 @@ class WorkbenchPanel(QWidget):
     metrics_config_changed = Signal(str)  # noqa: N815 did，卡片外显改过
     name_changed = Signal(str)  # did，主界面据此刷新卡片与托盘
 
-    def __init__(self, service: MijiaService, jobs, parent=None):
+    def __init__(self, service: MijiaService, jobs, parent=None, *, commands=None):
         super().__init__(parent)
         self._service = service
         self._jobs = jobs
+        from app.core.commands import DeviceCommandCoordinator
+        self._commands = commands or DeviceCommandCoordinator()
+        self._request_generation = 0
         self._current_did: str | None = None
         self._current_online: bool = True
         # 设备名与房间来自列表数据，不依赖详情是否加载成功：无公开
@@ -111,7 +116,9 @@ class WorkbenchPanel(QWidget):
         self._cooldown: dict[str, float] = {}
         self._last_written: dict[str, Any] = {}
         self._last_written_time: dict[str, float] = {}
-
+        # 每次写入的身份令牌：失败回调据此判断乐观保护是不是自己的。
+        # 不能拿写入时刻比：同一时钟刻度内连写两次，时刻值相同
+        self._write_owner: dict[str, object] = {}
         root = QVBoxLayout(self)
         root.setContentsMargins(20, 16, 20, 16)
         root.setSpacing(12)
@@ -160,7 +167,7 @@ class WorkbenchPanel(QWidget):
         self._refresh_btn = QPushButton("刷新")
         self._refresh_btn.setFixedSize(64, 32)
         self._refresh_btn.setCursor(Qt.PointingHandCursor)
-        self._refresh_btn.clicked.connect(lambda: self._reload_readings(force=True))
+        self._refresh_btn.clicked.connect(self._on_refresh_clicked)
         self._refresh_btn.hide()
         header.addWidget(self._refresh_btn)
         # 卡片外显紧挨刷新：两者都影响"看到什么数值"，放在一起符合直觉
@@ -288,6 +295,8 @@ class WorkbenchPanel(QWidget):
     # ---------- 加载 ----------
 
     def show_device(self, did: str, online: bool = True, device: DeviceInfo | None = None) -> None:
+        self._request_generation += 1
+        generation = self._request_generation
         self._current_did = did
         self._current_online = online
         self._detail = None
@@ -306,6 +315,10 @@ class WorkbenchPanel(QWidget):
         self._load_name.setText(name)
         self._load_room.setText(room)
         self._load_hint.setText("正在获取设备信息…")
+        # 上次加载失败会把提示染红、停掉转圈，重新加载时复原
+        self._load_hint.setStyleSheet(
+            f"color: {SiColors.TEXT_SECONDARY}; font-size: 9pt; background: transparent;")
+        self._spinner.show()
         self._update_offline_bar()
         self._refresh_btn.hide()
         self._metrics_btn.hide()
@@ -313,9 +326,23 @@ class WorkbenchPanel(QWidget):
         self._loading.show()
         self._jobs.submit(
             lambda: self._service.device_detail(did),
-            on_success=self._on_detail_loaded,
-            on_error=self._show_error,
+            on_success=lambda detail, d=did, g=generation: self._if_current(d, g, self._on_detail_loaded, detail),
+            on_error=lambda error, d=did, g=generation: self._if_current(d, g, self._show_error, error),
         )
+
+    def _on_refresh_clicked(self) -> None:
+        """刷新：详情没加载成功时重新加载详情，否则重新读一遍读数。"""
+        if self._current_did is None:
+            return
+        if self._detail is None:
+            self.show_device(self._current_did, self._current_online, self._device)
+        else:
+            self._reload_readings(force=True)
+
+    def _if_current(self, did, generation, callback, *args, **kwargs):
+        if (shiboken6.isValid(self) and self._current_did == did
+                and self._request_generation == generation):
+            callback(*args, **kwargs)
 
     def _on_detail_loaded(self, detail: DeviceDetail) -> None:
         if not shiboken6.isValid(self) or detail.did != self._current_did:
@@ -334,7 +361,8 @@ class WorkbenchPanel(QWidget):
             pre = self._default_keys()
             if pre:
                 keys = pre
-                workbench_store.save(detail.did, keys)
+                # A failed optional default must not prevent the details from loading.
+                persist(self, workbench_store.save, detail.did, keys)
             else:
                 keys = []
         # 过滤已不存在的 key
@@ -393,13 +421,15 @@ class WorkbenchPanel(QWidget):
         if not accepted:
             return
         if restored:
-            settings_store.clear_metrics_selection(self._current_did)
+            if not persist(self, settings_store.clear_metrics_selection, self._current_did):
+                return
         elif untouched:
             # 原样没动：不写配置，保持默认语义
             pass
         else:
             # 空列表有意义：用户明确选择了不外显
-            settings_store.set_metrics_selection(self._current_did, props)
+            if not persist(self, settings_store.set_metrics_selection, self._current_did, props):
+                return
         self.metrics_config_changed.emit(self._current_did)
 
     def _rename_device(self) -> None:
@@ -421,8 +451,9 @@ class WorkbenchPanel(QWidget):
         dialog.deleteLater()
         if not accepted:
             return
-        name_override_store.set_name(
-            self._current_did, "" if restore else value)
+        if not persist(self, name_override_store.set_name,
+                       self._current_did, "" if restore else value):
+            return
         self._apply_display_name()
         # 主界面卡片、托盘、挂件都按设备对象里的名字展示，需要同步刷新
         self.name_changed.emit(self._current_did)
@@ -713,7 +744,7 @@ class WorkbenchPanel(QWidget):
             self._on_delete(key)
             if self._drawer is not None:
                 # 移除后卡片恢复为未添加样式
-                if card := self._drawer._cards.get(key):
+                if key not in self._active_keys and (card := self._drawer._cards.get(key)):
                     card.set_added(False)
         else:
             self._on_add(key)
@@ -721,8 +752,9 @@ class WorkbenchPanel(QWidget):
     def _on_add(self, key: str) -> None:
         if key in self._active_keys or self._current_did is None:
             return
-        self._active_keys.append(key)
-        workbench_store.save(self._current_did, self._active_keys)
+        keys = self._active_keys + [key]
+        if not self._save_keys(keys):
+            return
         if self._drawer is not None:
             self._drawer.mark_added(key)
         self._render_workbench()
@@ -730,8 +762,8 @@ class WorkbenchPanel(QWidget):
     def _on_delete(self, key: str) -> None:
         if key not in self._active_keys or self._current_did is None:
             return
-        self._active_keys.remove(key)
-        workbench_store.save(self._current_did, self._active_keys)
+        if not self._save_keys([item for item in self._active_keys if item != key]):
+            return
         self._render_workbench()
 
     def _on_move(self, key: str, direction: int) -> None:
@@ -742,9 +774,17 @@ class WorkbenchPanel(QWidget):
         if not 0 <= new_idx < len(self._active_keys):
             return
         old_geoms = {k: w.geometry() for k, w in self._wrappers.items()}
-        self._active_keys[idx], self._active_keys[new_idx] = self._active_keys[new_idx], self._active_keys[idx]
-        workbench_store.save(self._current_did, self._active_keys)
+        keys = list(self._active_keys)
+        keys[idx], keys[new_idx] = keys[new_idx], keys[idx]
+        if not self._save_keys(keys):
+            return
         self._reorder_with_animation(old_geoms)
+
+    def _save_keys(self, keys: list[str]) -> bool:
+        if not persist(self, workbench_store.save, self._current_did, keys):
+            return False
+        self._active_keys = keys
+        return True
 
     # ---------- 管理模式 ----------
 
@@ -899,17 +939,19 @@ class WorkbenchPanel(QWidget):
         if target is None or target == from_key:
             # 拖到空白处 -> 移到末尾
             if from_key in self._active_keys:
-                self._active_keys.remove(from_key)
-                self._active_keys.append(from_key)
-                workbench_store.save(self._current_did, self._active_keys)
+                keys = [key for key in self._active_keys if key != from_key] + [from_key]
+                if not self._save_keys(keys):
+                    event.ignore()
+                    return
                 self._reorder_with_animation(old_geoms)
             event.acceptProposedAction()
             return
         # 插入到目标之前
-        self._active_keys.remove(from_key)
-        idx = self._active_keys.index(target)
-        self._active_keys.insert(idx, from_key)
-        workbench_store.save(self._current_did, self._active_keys)
+        keys = [key for key in self._active_keys if key != from_key]
+        keys.insert(keys.index(target), from_key)
+        if not self._save_keys(keys):
+            event.ignore()
+            return
         self._reorder_with_animation(old_geoms)
         event.acceptProposedAction()
 
@@ -919,28 +961,65 @@ class WorkbenchPanel(QWidget):
         did = self._current_did
         if did is None:
             return
+        generation = self._request_generation
+        self._commands.advance(did, name)
         import time
         now = time.time()
         # 进入静默期：3 秒内忽略旧值回填，乐观保留用户刚写入的值
         self._cooldown[name] = now + 3.0
         self._last_written[name] = value
         self._last_written_time[name] = now
+        token = object()
+        self._write_owner[name] = token
         self._jobs.submit(
             lambda: self._service.write_prop(did, name, value),
-            on_success=lambda _: QTimer.singleShot(3000, lambda: self._read_single(prop, name)),
-            on_error=self._show_error,
+            on_success=lambda _: self._finish_write(did, generation, prop, name),
+            on_error=lambda error: self._finish_write(
+                did, generation, prop, name, error, token=token),
+            priority=PRIORITY_CONTROL,
         )
 
-    def _read_single(self, prop, name: str) -> None:
+    def _finish_write(self, did, generation, prop, name, error=None, token=None):
+        self._commands.advance(did, name)
+        if error is not None:
+            # 写入失败只提示并回读真实值。曾走加载失败分支：整块面板
+            # 盖上「加载失败」，控件却停在没写进去的值上
+            self._if_current(did, generation, self._on_write_failed,
+                             prop, name, error, token)
+        else:
+            QTimer.singleShot(3000, self, lambda: self._if_current(
+                did, generation, self._read_single, prop, name))
+
+    def _on_write_failed(self, prop, name: str, error: Exception, token) -> None:
+        from app.ui.toast import Toast
+
+        # 期间又写过一次时，乐观保护归那次写入，这里不能清掉
+        owned = token is not None and self._write_owner.get(name) is token
+        if owned:
+            self._write_owner.pop(name, None)
+            self._cooldown.pop(name, None)
+            self._last_written.pop(name, None)
+            self._last_written_time.pop(name, None)
+        Toast.info(self, f"写入失败：{error}", 4000)
+        self._read_single(prop, name, force=owned)
+
+    def _read_single(self, prop, name: str, force: bool = False) -> None:
         if not prop.readable:
             return
         did = self._current_did
         sec = self._sections.get(name)
         if did is None or sec is None:
             return
+        generation = self._request_generation
+        revision = self._commands.revision(did, name)
+
+        def apply(value):
+            if revision == self._commands.revision(did, name):
+                self._if_current(did, generation, self._apply_reading, sec, value,
+                                 force=force)
         self._jobs.submit(
             lambda: self._service.read_prop(did, name),
-            on_success=lambda v: self._apply_reading(sec, v),
+            on_success=apply,
             on_error=lambda _: None,
         )
 
@@ -961,9 +1040,16 @@ class WorkbenchPanel(QWidget):
             # 手动刷新仅清除静默，不清除乐观值，避免云端旧值把刚写的弹回
             for n in names:
                 self._cooldown.pop(n, None)
+        generation = self._request_generation
+        revisions = {name: self._commands.revision(did, name) for name in names}
+
+        def apply(values):
+            current = {name: value for name, value in values.items()
+                       if revisions.get(name) == self._commands.revision(did, name)}
+            self._if_current(did, generation, self._apply_readings, current, force=force)
         self._jobs.submit(
             lambda: self._service.read_props(did, names),
-            on_success=lambda v: self._apply_readings(v, force=force),
+            on_success=apply,
             on_error=lambda _: None,
         )
 
@@ -1030,14 +1116,19 @@ class WorkbenchPanel(QWidget):
         )
 
     def _handle_action_error(self, error: Exception, name: str) -> None:
+        if not shiboken6.isValid(self):
+            return
+        from app.ui.toast import Toast
+
         msg = str(error)
         if "-704220025" in msg or "参数个数不匹配" in msg:
-            from app.ui.toast import Toast
             Toast.info(self, f"{name} 参数错误，请检查输入", 2500)
             return
-        self._show_error(error)
+        # 动作失败不影响已加载的详情，轻提示即可，不再换成加载失败页
+        Toast.info(self, f"执行失败：{error}", 4000)
 
     def _show_error(self, error: Exception) -> None:
+        """详情加载失败：停止转圈，给出原因和「刷新」重试入口。"""
         if not shiboken6.isValid(self):
             return
         self._loading.hide()
@@ -1050,6 +1141,9 @@ class WorkbenchPanel(QWidget):
         self._load_hint.setText(f"加载失败：{error}")
         self._load_hint.setStyleSheet(
             f"color: {SiColors.ERROR_TEXT}; font-size: 9pt; background: transparent;")
+        # 失败后还在转圈像是仍在加载；刷新按钮给出重试入口
+        self._spinner.hide()
+        self._refresh_btn.show()
         self._loading.show()
 
 

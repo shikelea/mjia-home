@@ -38,7 +38,7 @@ def effective_theme(mode: str) -> str:
     return "dark"
 
 
-def apply_theme(mode: str, accent: str | None = None) -> str:
+def apply_theme(mode: str, accent: str | None = None, *, use_siui: bool = True) -> str:
     """应用主题设置并刷新全局样式，返回实际生效的主题名。
 
     `accent` 为 None 时读设置里的主题色（空串=默认米家绿）；设置页
@@ -47,12 +47,13 @@ def apply_theme(mode: str, accent: str | None = None) -> str:
     theme = effective_theme(mode)
     si_theme.set_theme(theme)
     si_theme.set_accent(settings_store.get_theme_accent() if accent is None else accent)
-    si_theme.sync_siui_colors()
+    if use_siui:
+        si_theme.sync_siui_colors()
     app = QGuiApplication.instance()
     try:
         if app is not None:
-            # QML 前端用 QGuiApplication：没有 setStyleSheet / QToolTip，
-            # 只需调色板（si_theme 的取色已在上面完成）。
+            # 纯 QGuiApplication 的预览/测试引擎只设置调色板；
+            # QApplication 还需同步原生托盘菜单等 Widgets 的样式。
             has_widgets = hasattr(app, "setStyleSheet")
             # 调色板先于 QSS：Qt 自绘控件（下拉弹层、消息框按钮、选区、
             # 工具提示）取调色板，不设就会沿用 Windows 的深浅色而与本应用主题错位
@@ -80,9 +81,13 @@ class ThemeController(QObject):
     theme_changed = Signal(str)  # 实际生效的主题名
     system_scheme_changed = Signal(str)  # 系统配色："dark" / "light"
 
-    def __init__(self):
+    def __init__(self, *, use_siui: bool = True):
         super().__init__()
-        self._mode = MODE_SYSTEM
+        self._use_siui = use_siui
+        # 启动时已按设置应用过主题（run.py / qml_app 先调 apply_theme），
+        # 这里同步记住同一个模式。曾固定写成 MODE_SYSTEM：用户设了固定
+        # 深色/浅色时，系统配色一变就被下面的跟随逻辑覆盖掉
+        self._mode = settings_store.get_theme_mode()
         self._hints = QGuiApplication.styleHints()
         self._hints.colorSchemeChanged.connect(self._on_system_scheme_changed)
 
@@ -99,7 +104,7 @@ class ThemeController(QObject):
     def set_mode(self, mode: str, accent: str | None = None) -> str:
         """切换设置模式（可选同时换主题色）并立即应用；返回实际生效主题。"""
         self._mode = mode
-        theme = apply_theme(mode, accent)
+        theme = apply_theme(mode, accent, use_siui=self._use_siui)
         self.theme_changed.emit(theme)
         return theme
 
@@ -110,6 +115,6 @@ class ThemeController(QObject):
         self.system_scheme_changed.emit(name)
         if self._mode != MODE_SYSTEM:
             return
-        theme = apply_theme(MODE_SYSTEM)
+        theme = apply_theme(MODE_SYSTEM, use_siui=self._use_siui)
         self.theme_changed.emit(theme)
         logger.info("系统配色变化，跟随切换为 %s", theme)

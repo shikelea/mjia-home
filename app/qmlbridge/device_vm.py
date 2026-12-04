@@ -16,6 +16,8 @@ import logging
 from PySide6.QtCore import Property, QObject, Signal, Slot
 
 from app.core.models import DeviceInfo
+from app.core.device_categories import is_light
+from app.core.commands import DeviceCommandCoordinator
 
 logger = logging.getLogger(__name__)
 
@@ -48,17 +50,20 @@ class DeviceVM(QObject):
     busyChanged = Signal()
     roomChanged = Signal()
     homeChanged = Signal()
+    brightnessVMChanged = Signal()
 
     def __init__(self, info: DeviceInfo, power: bool | None,
-                 metrics: str = "", parent: QObject | None = None) -> None:
+                 metrics: str = "", parent: QObject | None = None,
+                 commands: DeviceCommandCoordinator | None = None) -> None:
         super().__init__(parent)
         self._info = info
         self._power = power
         self._metrics = metrics
         self._busy = False
         # 与 MainWindow._power_gen 同义：被本地操作改过的版本号
-        self.gen = 0
+        self._commands = commands or DeviceCommandCoordinator()
         self._icon = _icon_url(info.model)
+        self._brightness_vm = None
 
     # ---- 身份与展示 ----
 
@@ -71,10 +76,6 @@ class DeviceVM(QObject):
 
     did = Property(str, _get_did, constant=True)
 
-    @property
-    def did(self) -> str:
-        return self._info.did
-
     def _get_name(self) -> str:
         return self._info.name
 
@@ -84,16 +85,24 @@ class DeviceVM(QObject):
         return self._info.model
 
     model = Property(str, _get_model, notify=nameChanged)
+    isLight = Property(bool, lambda self: is_light(self._info), notify=nameChanged)
 
     def _get_room(self) -> str:
         return self._info.room_name
 
     room = Property(str, _get_room, notify=roomChanged)
+    roomKey = Property(str, lambda self: self._info.room_key, notify=roomChanged)
 
     def _get_home(self) -> str:
         return self._info.home_name
 
     home = Property(str, _get_home, notify=homeChanged)
+
+    def _get_brightness_vm(self):
+        return self._brightness_vm
+
+    brightnessVM = Property("QVariant", _get_brightness_vm,
+                            notify=brightnessVMChanged)
 
     def _get_online(self) -> bool:
         return self._info.online
@@ -161,9 +170,17 @@ class DeviceVM(QObject):
         self._metrics = text
         self.metricsChanged.emit()
 
+    def set_brightness_vm(self, value) -> None:
+        if self._brightness_vm is value:
+            return
+        self._brightness_vm = value
+        self.brightnessVMChanged.emit()
+
     def set_name(self, name: str) -> None:
         if self._info.name == name:
             return
+        if not self._info.cloud_name:
+            self._info.cloud_name = self._info.name
         self._info.name = name
         self.nameChanged.emit()
 
@@ -187,4 +204,23 @@ class DeviceVM(QObject):
 
     def bump_gen(self) -> None:
         """标记本地操作过，使在途轮询结果作废（见 MainWindow._bump_power_gen）。"""
-        self.gen += 1
+        self._commands.advance(self._info.did)
+
+    @property
+    def gen(self) -> int:
+        return self._commands.revision(self._info.did)
+
+    def apply_info(self, info: DeviceInfo) -> None:
+        """Diff before replacing the snapshot so QML observes real transitions."""
+        old = self._info
+        self._info = info
+        if (old.name, old.model, old.cloud_name, old.spec_type) != (info.name, info.model, info.cloud_name, info.spec_type):
+            self.nameChanged.emit()
+        if old.online != info.online:
+            self.onlineChanged.emit()
+        if (old.room_name, old.room_key) != (info.room_name, info.room_key):
+            self.roomChanged.emit()
+        if (old.home_name, old.home_key) != (info.home_name, info.home_key):
+            self.homeChanged.emit()
+        if old.model != info.model:
+            self.reload_icon()
