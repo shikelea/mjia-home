@@ -7,5 +7,5 @@ recursive-include tools *.py *.ps1
 include tools/portable.spec
 recursive-include tests *.py
 exclude tests/_tmp_*.py
-recursive-include docs *.md *.png
+recursive-include docs *.md *.png *.gif
 global-exclude *.py[cod]

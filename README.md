@@ -1,7 +1,7 @@
 # mjia-home
 
 <p align="center">
-  <img src="docs/images/mjia-home-logo.png" width="112" alt="mjia-home 标志" />
+  <img src="docs/images/startup-animation.gif" width="320" alt="mjia-home Logo 开屏动画" />
 </p>
 
 <p align="center">
@@ -66,6 +66,10 @@ py -3.13 -m venv .venv
 ```
 
 测试使用隔离的临时数据目录和离线模式；不会访问真实账号或控制设备。
+
+## 一起完善设备适配
+
+作者手头的米家设备有限，暂时无法逐一验证所有型号。欢迎开发者协助适配更多设备、完善控制面板与交互；也欢迎在 [Issues](https://github.com/shikelea/mjia-home/issues) 中提供设备型号、问题描述和脱敏后的日志，或提交 Pull Request。
 
 ## 许可与致谢
 

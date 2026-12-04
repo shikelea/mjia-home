@@ -25,7 +25,7 @@ def verify_sdist(path):
                  for folder in ("app", "tests", "tools", "docs")
                  for p in (ROOT / folder).rglob("*")
                  if p.is_file() and not p.name.startswith("_tmp_")
-                 and p.suffix in {".py", ".ps1", ".qml", ".js", ".glb", ".json", ".txt", ".md", ".png", ".ico"}]
+                 and p.suffix in {".py", ".ps1", ".qml", ".js", ".glb", ".json", ".txt", ".md", ".png", ".ico", ".gif"}]
     with tarfile.open(path) as archive:
         files = {member.name.split("/", 1)[1]: member for member in archive.getmembers()
                  if member.isfile() and "/" in member.name}
