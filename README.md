@@ -72,6 +72,6 @@ py -3.13 -m venv .venv
 本项目以 [GPL-3.0-or-later](LICENSE) 发布。特别感谢：
 
 - [mijia-api](https://github.com/Do1e/mijia-api)：米家 API 与设备数据基础。
-- [MiHome-Windows](https://github.com/huanyuejue/MiHome-Windows)：原始桌面项目；本项目沿用其实现，并在 [3D 分支](https://github.com/TYWIM/MiHome-Windows-3D) 的基础上继续开发。
+- [MiHome-Windows](https://github.com/huanyuejue/MiHome-Windows)：原始桌面项目；本项目沿用其实现。
 
 项目内包含 [PySide6-SiliconUI](https://github.com/H1DDENADM1N/PySide6-SiliconUI) 组件。原作者版权与许可声明予以保留，其他依赖信息见便携包中的 `THIRD-PARTY-NOTICES.txt` 和 `licenses/`。
