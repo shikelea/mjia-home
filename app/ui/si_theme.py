@@ -654,6 +654,13 @@ QToolTip {
 }
 """)
 
+# Template.get_identifiers was added in Python 3.11. Use the template's own
+# pattern and cache the fixed placeholder set for all supported Python versions.
+_QSS_IDENTIFIERS = {
+    match.group("named") or match.group("braced")
+    for match in _QSS_TEMPLATE.pattern.finditer(_QSS_TEMPLATE.template)
+} - {None}
+
 
 def build_qss() -> str:
     """由当前调色板生成全局 QSS。"""
@@ -662,7 +669,7 @@ def build_qss() -> str:
     values.update(_ACCENT)
     values.update(DANGER=DANGER, WHITE=WHITE)
     # 缺键早失败：模板新增占位符而某套调色板漏配时给出可读报错
-    missing = set(_QSS_TEMPLATE.get_identifiers()) - set(values)
+    missing = _QSS_IDENTIFIERS - set(values)
     assert not missing, f"QSS 模板占位符缺少调色板键: {missing}"
     return _QSS_TEMPLATE.substitute(values)
 

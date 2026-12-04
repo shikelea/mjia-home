@@ -8,7 +8,7 @@ os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 from tests._isolate import isolate
 
-probe_directory = Path(isolate()) / "qml"
+probe_directory = Path(isolate()).resolve() / "qml"
 
 from PySide6.QtCore import QCoreApplication, QEvent, QTimer, QUrl
 from PySide6.QtGui import QGuiApplication
